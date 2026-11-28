@@ -1,6 +1,5 @@
 package com.oruke.onyx.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,13 +24,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -53,6 +47,7 @@ import onyx.composeapp.generated.resources.action_image_viewer_next
 import onyx.composeapp.generated.resources.action_image_viewer_previous
 import onyx.composeapp.generated.resources.action_image_viewer_rotate_ccw
 import onyx.composeapp.generated.resources.action_image_viewer_rotate_cw
+import onyx.composeapp.generated.resources.action_image_viewer_toggle_fullscreen
 import onyx.composeapp.generated.resources.action_image_viewer_zoom_in
 import onyx.composeapp.generated.resources.action_image_viewer_zoom_out
 import onyx.composeapp.generated.resources.label_image_viewer_close
@@ -62,21 +57,43 @@ import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.icon.IconKey
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 
-/** 45 度角的正/余弦值（`1 / sqrt(2)`），用于计算旋转图标箭头端点坐标。 */
-private const val COS_45_DEG = 0.70710677f
+/** 图片查看器顶部工具栏展示状态。 */
+internal data class ImageViewerToolbarState(
+    /** 当前真实像素缩放百分比。 */
+    val displayZoomPercent: Int,
+    /** 适应窗口按钮是否处于激活态。 */
+    val fitActive: Boolean,
+    /** 原始大小 1:1 按钮是否处于激活态。 */
+    val actualActive: Boolean,
+    /** 当前查看器窗口是否处于全屏模式。 */
+    val isFullscreen: Boolean = false,
+    /** 是否在工具栏最右侧显示独立关闭按钮；宿主已有窗口标题栏时应关闭，避免出现重复关闭按钮。 */
+    val showCloseButton: Boolean = true,
+)
 
 /**
  * 图片查看器顶部工具栏回调集合，避免 Composable 参数列表过长并统一交互入口。
  */
 internal data class ImageViewerToolbarActions(
+    /** 切换到上一张图片。 */
     val onPrevious: () -> Unit,
+    /** 切换到下一张图片。 */
     val onNext: () -> Unit,
+    /** 适应窗口大小展示图片。 */
     val onFitWindow: () -> Unit,
+    /** 切换为原图 1:1 物理像素展示。 */
     val onActualSize: () -> Unit,
+    /** 缩小当前图片显示倍率。 */
     val onZoomOut: () -> Unit,
+    /** 放大当前图片显示倍率。 */
     val onZoomIn: () -> Unit,
+    /** 逆时针旋转 90 度。 */
     val onRotateCcw: () -> Unit,
+    /** 顺时针旋转 90 度。 */
     val onRotateCw: () -> Unit,
+    /** 切换全屏与窗口化模式。 */
+    val onToggleFullscreen: () -> Unit = {},
+    /** 关闭当前图片查看器。 */
     val onClose: () -> Unit,
 )
 
@@ -84,13 +101,15 @@ internal data class ImageViewerToolbarActions(
  * 渲染图片查看器顶部操作栏。
  *
  * 采用紧凑矢量图标 + 悬停 Tooltip 分组布局：
- * 翻页（上一张 / 下一张）| 视图模式（适应窗口 / 原始大小 1:1）| 缩放步进（缩小 / 百分比 / 放大）| 旋转（左 / 右）... 关闭。
+ * 翻页（上一张 / 下一张）| 视图模式（适应窗口 / 原始大小 1:1）| 缩放步进（缩小 / 百分比 / 放大）| 旋转（左 / 右）| 全屏切换；
+ * 仅在无系统窗口标题栏时于最右侧渲染关闭按钮，避免与标题栏原生关闭按钮重复。
+ *
+ * @param state 工具栏当前展示状态。
+ * @param actions 工具栏各项交互回调集合。
  */
 @Composable
 internal fun BoxScope.ImageViewerToolbar(
-    displayZoomPercent: Int,
-    fitActive: Boolean,
-    actualActive: Boolean,
+    state: ImageViewerToolbarState,
     actions: ImageViewerToolbarActions,
 ) {
     Row(
@@ -119,7 +138,7 @@ internal fun BoxScope.ImageViewerToolbar(
             iconKey = AllIconsKeys.General.FitContent,
             tooltip = stringResource(Res.string.action_image_viewer_fit_window),
             onClick = actions.onFitWindow,
-            active = fitActive,
+            active = state.fitActive,
             modifier = Modifier.testTag("image-viewer-fit-button"),
         )
         Spacer(Modifier.width(2.dp))
@@ -127,7 +146,7 @@ internal fun BoxScope.ImageViewerToolbar(
             iconKey = AllIconsKeys.General.ActualZoom,
             tooltip = stringResource(Res.string.action_image_viewer_actual_size),
             onClick = actions.onActualSize,
-            active = actualActive,
+            active = state.actualActive,
             modifier = Modifier.testTag("image-viewer-actual-button"),
         )
         ViewerToolbarDivider()
@@ -138,7 +157,7 @@ internal fun BoxScope.ImageViewerToolbar(
             modifier = Modifier.testTag("image-viewer-zoom-out-button"),
         )
         Text(
-            text = "$displayZoomPercent%",
+            text = "${state.displayZoomPercent}%",
             color = Color.White.copy(alpha = 0.9f),
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
@@ -171,13 +190,24 @@ internal fun BoxScope.ImageViewerToolbar(
         ) { tint ->
             ImageRotateIcon(clockwise = true, tint = tint, modifier = Modifier.size(16.dp))
         }
-        Spacer(Modifier.weight(1f))
-        ViewerToolbarIconButton(
-            iconKey = AllIconsKeys.General.Close,
-            tooltip = stringResource(Res.string.label_image_viewer_close),
-            onClick = actions.onClose,
-            modifier = Modifier.testTag("image-viewer-close-button"),
-        )
+        ViewerToolbarDivider()
+        ViewerToolbarCustomIconButton(
+            tooltip = stringResource(Res.string.action_image_viewer_toggle_fullscreen),
+            onClick = actions.onToggleFullscreen,
+            active = state.isFullscreen,
+            modifier = Modifier.testTag("image-viewer-fullscreen-button"),
+        ) { tint ->
+            ImageFullscreenIcon(isFullscreen = state.isFullscreen, tint = tint, modifier = Modifier.size(16.dp))
+        }
+        if (state.showCloseButton) {
+            Spacer(Modifier.weight(1f))
+            ViewerToolbarIconButton(
+                iconKey = AllIconsKeys.General.Close,
+                tooltip = stringResource(Res.string.label_image_viewer_close),
+                onClick = actions.onClose,
+                modifier = Modifier.testTag("image-viewer-close-button"),
+            )
+        }
     }
 }
 
@@ -333,6 +363,8 @@ private fun ViewerToolbarCustomIconButton(
                     shape = RoundedCornerShape(5.dp),
                 )
                 .hoverable(interactionSource)
+                // 工具栏按钮不抢占查看器根画布焦点，避免点击或切换按钮显隐后 Esc / F11 / 方向键失效。
+                .focusProperties { canFocus = false }
                 .semantics { contentDescription = tooltip }
                 .clickable(
                     interactionSource = interactionSource,
@@ -343,64 +375,6 @@ private fun ViewerToolbarCustomIconButton(
             contentAlignment = Alignment.Center,
         ) {
             icon(tint)
-        }
-    }
-}
-
-/**
- * 绘制与 JetBrains ExpUI 线性风格一致的 90° 顺/逆时针旋转单色矢量图标。
- */
-@Composable
-private fun ImageRotateIcon(
-    clockwise: Boolean,
-    tint: Color,
-    modifier: Modifier = Modifier,
-) {
-    Canvas(modifier = modifier) {
-        val strokeWidth = (size.minDimension * 0.072f).coerceAtLeast(1.1f)
-        val radius = size.minDimension * 0.365f
-        val cx = size.width / 2f
-        val cy = size.height * 0.52f
-        val arcTopLeft = Offset(cx - radius, cy - radius)
-        val arcSize = Size(radius * 2f, radius * 2f)
-        val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val diag = radius * COS_45_DEG
-        val barb = size.minDimension * 0.175f
-
-        if (clockwise) {
-            drawArc(
-                color = tint,
-                startAngle = 35f,
-                sweepAngle = 280f,
-                useCenter = false,
-                topLeft = arcTopLeft,
-                size = arcSize,
-                style = stroke,
-            )
-            val tip = Offset(cx + diag, cy - diag)
-            val arrowPath = Path().apply {
-                moveTo(tip.x - barb, tip.y)
-                lineTo(tip.x, tip.y)
-                lineTo(tip.x, tip.y - barb)
-            }
-            drawPath(path = arrowPath, color = tint, style = stroke)
-        } else {
-            drawArc(
-                color = tint,
-                startAngle = 145f,
-                sweepAngle = -280f,
-                useCenter = false,
-                topLeft = arcTopLeft,
-                size = arcSize,
-                style = stroke,
-            )
-            val tip = Offset(cx - diag, cy - diag)
-            val arrowPath = Path().apply {
-                moveTo(tip.x + barb, tip.y)
-                lineTo(tip.x, tip.y)
-                lineTo(tip.x, tip.y - barb)
-            }
-            drawPath(path = arrowPath, color = tint, style = stroke)
         }
     }
 }
@@ -433,6 +407,7 @@ internal fun ViewerToolbarButton(
                 shape = RoundedCornerShape(4.dp),
             )
             .hoverable(interactionSource)
+            .focusProperties { canFocus = false }
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,

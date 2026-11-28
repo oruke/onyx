@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPlacement
@@ -29,6 +30,7 @@ import com.oruke.onyx.app.platform.OnyxStartupSplash
 import com.oruke.onyx.app.platform.StartupSplashStage
 import com.oruke.onyx.app.platform.activateFromUserRequest
 import com.oruke.onyx.app.platform.rememberDesktopWindowStates
+import com.oruke.onyx.app.platform.toggleImageViewerFullscreenPlacement
 import com.oruke.onyx.core.model.AppLocale
 import com.oruke.onyx.core.model.ImageViewerState
 import com.oruke.onyx.core.model.OnyxSettings
@@ -51,6 +53,7 @@ import onyx.composeapp.generated.resources.window_image_viewer_title
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.jewel.window.DecoratedWindow
 import org.jetbrains.jewel.window.TitleBar
+import org.jetbrains.jewel.window.newFullscreenControls
 import org.koin.compose.getKoin
 
 /** 文件管理器窗口允许缩放到的最小宽度，单位为物理像素。 */
@@ -200,6 +203,14 @@ internal fun DesktopFileManagerWindow(
 
 /**
  * 渲染与主窗口共享沉浸式标题栏与主题管线的独立图片查看器窗口。
+ *
+ * 窗口默认以全屏模式打开；顶部已有 [TitleBar] 提供系统级窗口关闭按钮，因此内部工具栏不重复渲染第二个关闭按钮。
+ *
+ * @param imageViewerState 当前图片查看器业务状态。
+ * @param rootComponent 宿主窗口根业务组件。
+ * @param visualSettings 当前生效的主题、缩放与窗口设置。
+ * @param resourceLocale 当前界面语言状态流。
+ * @param windowState 图片查看器桌面窗口状态。
  */
 @Composable
 private fun ImageViewerWindow(
@@ -219,7 +230,18 @@ private fun ImageViewerWindow(
     ) {
         BindWindowsTaskbarIdentity(window)
         window.minimumSize = Dimension(IMAGE_VIEWER_WINDOW_MIN_WIDTH, IMAGE_VIEWER_WINDOW_MIN_HEIGHT)
-        TitleBar { _ ->
+        DisposableEffect(window) {
+            onDispose {
+                // 关闭全屏窗口时主动释放显卡设备全屏引用，避免宿主主窗口焦点还原延迟。
+                val device = window.graphicsConfiguration?.device
+                if (device?.fullScreenWindow === window) {
+                    device.fullScreenWindow = null
+                }
+            }
+        }
+        TitleBar(
+            modifier = Modifier.newFullscreenControls(),
+        ) { _ ->
             TitleBarBrandTitle(
                 title = viewerTitle,
                 startPadding = 12.dp,
@@ -228,7 +250,15 @@ private fun ImageViewerWindow(
         OnyxLocaleEnvironment(resourceLocale) {
             OnyxWindowTheme(visualSettings) {
                 OnyxTooltipHost {
-                    var placementBeforeFullscreen by remember { mutableStateOf(WindowPlacement.Floating) }
+                    var placementBeforeFullscreen by remember {
+                        mutableStateOf(
+                            if (visualSettings.imageViewerWindowMaximized) {
+                                WindowPlacement.Maximized
+                            } else {
+                                WindowPlacement.Floating
+                            },
+                        )
+                    }
                     ImageViewerContent(
                         state = imageViewerState,
                         onClose = { rootComponent.dispatch(RootIntent.CloseImageViewer) },
@@ -241,13 +271,14 @@ private fun ImageViewerWindow(
                         readImageSize = rootComponent::readImageSize,
                         loadViewerImage = rootComponent::loadViewerImage,
                         onOpenExternally = { entry -> rootComponent.dispatch(RootIntent.OpenExternalFile(entry)) },
+                        isFullscreen = windowState.placement == WindowPlacement.Fullscreen,
+                        showCloseButton = false,
                         onToggleFullscreen = {
-                            if (windowState.placement == WindowPlacement.Fullscreen) {
-                                windowState.placement = placementBeforeFullscreen
-                            } else {
-                                placementBeforeFullscreen = windowState.placement
-                                windowState.placement = WindowPlacement.Fullscreen
-                            }
+                            placementBeforeFullscreen = toggleImageViewerFullscreenPlacement(
+                                window = window,
+                                windowState = windowState,
+                                placementBeforeFullscreen = placementBeforeFullscreen,
+                            )
                         },
                     )
                 }

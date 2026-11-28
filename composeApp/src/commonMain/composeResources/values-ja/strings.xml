@@ -861,6 +861,7 @@
     <string name="action_image_viewer_zoom_in">拡大 (+)</string>
     <string name="action_image_viewer_rotate_ccw">左に回転 (Shift+R)</string>
     <string name="action_image_viewer_rotate_cw">右に回転 (R)</string>
+    <string name="action_image_viewer_toggle_fullscreen">全画面を切り替え (F11)</string>
     <string name="label_section_memory_performance">メモリとパフォーマンス</string>
     <string name="label_max_heap_memory">最大 JVM ヒープメモリ (-Xmx)</string>
     <string name="label_max_heap_custom_input">手動入力</string>

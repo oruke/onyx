@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -66,11 +67,7 @@ internal fun rememberDesktopWindowStates(
     }
     val imageViewerWindowState = remember {
         WindowState(
-            placement = if (settings.imageViewerWindowMaximized) {
-                WindowPlacement.Maximized
-            } else {
-                WindowPlacement.Floating
-            },
+            placement = WindowPlacement.Fullscreen,
             size = DpSize(settings.imageViewerWindowWidth.dp, settings.imageViewerWindowHeight.dp),
             position = WindowPosition.PlatformDefault,
         )
@@ -84,12 +81,11 @@ internal fun rememberDesktopWindowStates(
         maximized = settings.mainWindowMaximized,
     )
 
-    SyncHiddenWindowState(
+    SyncHiddenImageViewerWindowState(
         windowState = imageViewerWindowState,
         visible = imageViewerVisible,
         width = settings.imageViewerWindowWidth,
         height = settings.imageViewerWindowHeight,
-        maximized = settings.imageViewerWindowMaximized,
     )
 
     ObservePersistableWindowState(
@@ -150,9 +146,68 @@ internal fun SyncHiddenWindowState(
 }
 
 /**
+ * 在图片查看器隐藏或刚关闭时同步持久化浮动宽高，并将摆放模式重置为全屏，确保每次重新打开均默认全屏。
+ *
+ * @param windowState 图片查看器窗口状态。
+ * @param visible 图片查看器当前是否可见。
+ * @param width 设置中的目标浮动宽度（dp），供用户退出全屏时恢复尺寸。
+ * @param height 设置中的目标浮动高度（dp），供用户退出全屏时恢复尺寸。
+ */
+@Composable
+internal fun SyncHiddenImageViewerWindowState(
+    windowState: WindowState,
+    visible: Boolean,
+    width: Int,
+    height: Int,
+) {
+    LaunchedEffect(visible, width, height) {
+        if (visible) return@LaunchedEffect
+        val targetSize = DpSize(width.dp, height.dp)
+        if (windowState.size != targetSize) {
+            windowState.size = targetSize
+        }
+        if (windowState.placement != WindowPlacement.Fullscreen) {
+            windowState.placement = WindowPlacement.Fullscreen
+        }
+    }
+}
+
+/**
+ * 切换图片查看器全屏与窗口化摆放状态，并返回更新后的非全屏恢复目标。
+ *
+ * Compose Desktop 在 Windows 下将 `WindowPlacement.Fullscreen` 直接切向 `WindowPlacement.Maximized` 时，
+ * 原生 `ComposeWindow.placement` 不会重置内部 `isFullscreen` 标志；因此退出到最大化前需先将原生窗口切离全屏，
+ * 确保 `F11` 与工具栏按钮在任何历史窗口状态下都能稳定退出全屏。
+ *
+ * @param window 图片查看器对应的原生 AWT 窗口；在无原生窗口的纯状态测试中可为 `null`。
+ * @param windowState 当前图片查看器窗口状态。
+ * @param placementBeforeFullscreen 进入全屏前记录的窗口化摆放模式（浮动或最大化）。
+ * @return 更新后的非全屏恢复目标摆放模式。
+ */
+internal fun toggleImageViewerFullscreenPlacement(
+    window: ComposeWindow?,
+    windowState: WindowState,
+    placementBeforeFullscreen: WindowPlacement,
+): WindowPlacement {
+    if (windowState.placement == WindowPlacement.Fullscreen) {
+        val target = placementBeforeFullscreen.takeUnless { it == WindowPlacement.Fullscreen }
+            ?: WindowPlacement.Floating
+        if (target == WindowPlacement.Maximized && window != null) {
+            window.placement = WindowPlacement.Floating
+        }
+        windowState.placement = target
+        return target
+    }
+    val previous = windowState.placement
+    windowState.placement = WindowPlacement.Fullscreen
+    return previous
+}
+
+/**
  * 观察窗口尺寸与最大化状态变化，并在有效时通知持久化回调。
  *
- * 最小化状态忽略；最大化或全屏状态仅更新最大化标记，不覆盖浮动窗口宽高；
+ * 最小化与全屏状态忽略，不覆盖浮动窗口宽高也不篡改窗口化最大化偏好；
+ * 最大化状态仅更新最大化标记，不覆盖浮动窗口宽高；
  * 浮动状态下仅当宽高满足最小持久化阈值时才写回。
  *
  * @param windowState 待观察的桌面窗口状态。
@@ -187,9 +242,8 @@ internal fun ObservePersistableWindowState(
                 isMinimized = windowState.isMinimized,
             )
         }.collect { snapshot ->
-            if (snapshot.isMinimized) return@collect
-            val maximized = snapshot.placement == WindowPlacement.Maximized ||
-                snapshot.placement == WindowPlacement.Fullscreen
+            if (snapshot.isMinimized || snapshot.placement == WindowPlacement.Fullscreen) return@collect
+            val maximized = snapshot.placement == WindowPlacement.Maximized
             if (maximized) {
                 if (!latestMaximized) {
                     latestOnWindowSizeChanged(windowKind, latestWidth, latestHeight, true)

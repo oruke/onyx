@@ -859,6 +859,7 @@
     <string name="action_image_viewer_zoom_in">放大 (+)</string>
     <string name="action_image_viewer_rotate_ccw">逆时针旋转 (Shift+R)</string>
     <string name="action_image_viewer_rotate_cw">顺时针旋转 (R)</string>
+    <string name="action_image_viewer_toggle_fullscreen">切换全屏 (F11)</string>
     <string name="label_section_memory_performance">内存与性能</string>
     <string name="label_max_heap_memory">最大 JVM 堆内存 (-Xmx)</string>
     <string name="label_max_heap_custom_input">手动输入</string>

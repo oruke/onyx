@@ -861,6 +861,7 @@
     <string name="action_image_viewer_zoom_in">Zoom In (+)</string>
     <string name="action_image_viewer_rotate_ccw">Rotate Left (Shift+R)</string>
     <string name="action_image_viewer_rotate_cw">Rotate Right (R)</string>
+    <string name="action_image_viewer_toggle_fullscreen">Toggle Full Screen (F11)</string>
     <string name="label_section_memory_performance">Memory &amp; Performance</string>
     <string name="label_max_heap_memory">Maximum JVM Heap (-Xmx)</string>
     <string name="label_max_heap_custom_input">Custom</string>
