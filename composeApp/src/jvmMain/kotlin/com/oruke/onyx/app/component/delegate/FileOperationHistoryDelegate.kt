@@ -204,7 +204,12 @@ internal class FileOperationHistoryDelegate(
         return try {
             runCatching {
                 record.undo()
-                if (revision == startingRevision) redoStack += record else clear()
+                if (revision == startingRevision) {
+                    redoStack += record
+                    trimHistoryStack(redoStack)
+                } else {
+                    clear()
+                }
             }.recoverCatching { failure ->
                 if (failure is CancellationException) {
                     clear()
@@ -213,8 +218,14 @@ internal class FileOperationHistoryDelegate(
                 if (revision != startingRevision) {
                     clear()
                 } else if (failure is PartialHistoryFailureException) {
-                    failure.completedRecord?.let { completed -> redoStack += completed }
-                    failure.remainingRecord?.let { remaining -> undoStack += remaining }
+                    failure.completedRecord?.let { completed ->
+                        redoStack += completed
+                        trimHistoryStack(redoStack)
+                    }
+                    failure.remainingRecord?.let { remaining ->
+                        undoStack += remaining
+                        trimHistoryStack(undoStack)
+                    }
                 }
                 // 不可逆内容校验失效或条目缺失时不再原样压回栈顶，防止永久阻塞更早的历史记录。
                 throw (failure as? PartialHistoryFailureException)?.cause ?: failure
@@ -242,7 +253,12 @@ internal class FileOperationHistoryDelegate(
         return try {
             runCatching {
                 record.redo()
-                if (revision == startingRevision) undoStack += record else clear()
+                if (revision == startingRevision) {
+                    undoStack += record
+                    trimHistoryStack(undoStack)
+                } else {
+                    clear()
+                }
             }.recoverCatching { failure ->
                 if (failure is CancellationException) {
                     clear()
@@ -251,8 +267,14 @@ internal class FileOperationHistoryDelegate(
                 if (revision != startingRevision) {
                     clear()
                 } else if (failure is PartialHistoryFailureException) {
-                    failure.completedRecord?.let { completed -> undoStack += completed }
-                    failure.remainingRecord?.let { remaining -> redoStack += remaining }
+                    failure.completedRecord?.let { completed ->
+                        undoStack += completed
+                        trimHistoryStack(undoStack)
+                    }
+                    failure.remainingRecord?.let { remaining ->
+                        redoStack += remaining
+                        trimHistoryStack(redoStack)
+                    }
                 }
                 throw (failure as? PartialHistoryFailureException)?.cause ?: failure
             }
@@ -270,11 +292,39 @@ internal class FileOperationHistoryDelegate(
     private fun record(record: FileOperationRecord) {
         revision++
         undoStack += record
-        if (undoStack.size > MAX_HISTORY_SIZE) {
-            undoStack.removeAt(0)
-        }
+        trimHistoryStack(undoStack)
         redoStack.clear()
         updateState()
+    }
+
+    /**
+     * 按批次数上限与跨批次总条目数上限双重裁剪操作历史栈；始终至少保留最新 1 批记录以免破坏刚执行的大批量撤销。
+     *
+     * @param stack 待裁剪的撤销或重做栈。
+     */
+    private fun trimHistoryStack(stack: MutableList<FileOperationRecord>) {
+        while (stack.size > MAX_HISTORY_SIZE) {
+            stack.removeAt(0)
+        }
+        var totalItems = stack.sumOf { entry -> entry.estimatedItemCount() }
+        while (stack.size > 1 && totalItems > MAX_HISTORY_TOTAL_ITEMS) {
+            val evicted = stack.removeAt(0)
+            totalItems -= evicted.estimatedItemCount()
+        }
+    }
+
+    /**
+     * 估算单条操作记录占用的条目数，用于实施跨批次总条目预算封顶。
+     *
+     * @return 该批次估算条目数（至少为 1）。
+     */
+    private fun FileOperationRecord.estimatedItemCount(): Int = when (this) {
+        is FileOperationRecord.CopyBatch -> copyRecord.itemCount()
+        is FileOperationRecord.RenameBatch -> steps.size.coerceAtLeast(1)
+        is FileOperationRecord.MoveBatch -> {
+            (steps.size + directorySteps.size + createdDirectories.size).coerceAtLeast(1)
+        }
+        is FileOperationRecord.TrashBatch -> records.size.coerceAtLeast(1)
     }
 
     /**
@@ -603,7 +653,10 @@ internal class FileOperationHistoryDelegate(
     }
 
     private companion object {
+        /** 单栈最多保留的历史批次数。 */
         const val MAX_HISTORY_SIZE = 100
+        /** 单栈跨批次最多保留的累计文件条目数，防止多次万级文件操作将全部记录滞留在堆中。 */
+        const val MAX_HISTORY_TOTAL_ITEMS = 10_000
     }
 }
 

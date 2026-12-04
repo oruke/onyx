@@ -103,6 +103,8 @@ internal fun PreviewAudioContent(
     var coverBitmap by remember(entry.location, entry.modifiedAtEpochMillis, entry.sizeBytes) {
         mutableStateOf<ImageBitmap?>(null)
     }
+    // 与 JvmMediaPreviewService.frameCache 的 ManagedBitmapRegistry 引用计数配对，防止淘汰时渲染中提前释放原生位图。
+    RetainManagedBitmap(coverBitmap)
     var dragPreviewRatio by remember(entry.location) { mutableStateOf<Float?>(null) }
     var lastNonZeroVolume by remember { mutableFloatStateOf(0.85f) }
 

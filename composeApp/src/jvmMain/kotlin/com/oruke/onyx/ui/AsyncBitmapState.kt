@@ -42,16 +42,26 @@ internal fun rememberAsyncBitmap(
         bitmap = loader(location, maxDimension)
         loading = false
     }
+    RetainManagedBitmap(bitmap)
+    return bitmap to loading
+}
+
+/**
+ * 为正在被 Compose UI 渲染的托管位图配对维护 [ManagedBitmapRegistry] 引用计数，
+ * 防止缓存淘汰或后台清场在绘制期间提前释放原生 Skia 位图内存。
+ *
+ * @param bitmap 当前正在展示的可选位图；非托管位图自动忽略。
+ */
+@Composable
+internal fun RetainManagedBitmap(bitmap: ImageBitmap?) {
     DisposableEffect(bitmap) {
-        val current = bitmap
-        if (current != null) {
-            ManagedBitmapRegistry.retain(current)
+        if (bitmap != null) {
+            ManagedBitmapRegistry.retain(bitmap)
         }
         onDispose {
-            if (current != null) {
-                ManagedBitmapRegistry.release(current)
+            if (bitmap != null) {
+                ManagedBitmapRegistry.release(bitmap)
             }
         }
     }
-    return bitmap to loading
 }

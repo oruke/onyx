@@ -208,9 +208,16 @@ private fun SearchResultsList(
         )
     }
 
-    // 只在选中条目改变时定位，追加结果或隐藏重开不能将用户手动滚动的位置拉回选中行。
-    LaunchedEffect(state.results.getOrNull(selectedIndex)?.id) {
-        listState.revealSearchResult(lazyColumnIndex)
+    // 只在选中条目改变时定位；窗口隐藏卸载后重开若外层 listState 已有用户滚动位置，首帧不得将其拉回选中行。
+    val selectedEntryId = state.results.getOrNull(selectedIndex)?.id
+    val initialSelectionHandled = remember { BooleanArray(1) }
+    LaunchedEffect(selectedEntryId) {
+        val preservedUserScroll = !initialSelectionHandled[0] &&
+            (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
+        initialSelectionHandled[0] = true
+        if (!preservedUserScroll) {
+            listState.revealSearchResult(lazyColumnIndex)
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize().background(palette.appBackground)) {

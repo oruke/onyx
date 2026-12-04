@@ -164,6 +164,7 @@ internal object OnyxStartupSplash {
         val previous = snapshotRef.getAndUpdate { current ->
             current.copy(stage = StartupSplashStage.READY, dismissed = true)
         }
+        logoImageRef.set(null)
         if (previous.dismissed) return
         SwingUtilities.invokeLater {
             val host = hostRef.getAndSet(null) ?: return@invokeLater

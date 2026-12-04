@@ -523,7 +523,9 @@ private fun DefaultRootComponent.dispatchRootImageIntent(intent: RootIntent): Bo
         }
 
         RootIntent.CloseImageViewer -> {
-            imageViewerController.close(); true
+            imageViewerController.close()
+            thumbnailService.clearViewerCache()
+            true
         }
 
         RootIntent.ImageViewerNext -> {

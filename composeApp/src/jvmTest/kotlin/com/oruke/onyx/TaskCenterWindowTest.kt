@@ -124,7 +124,9 @@ class TaskCenterWindowTest {
             assertTrue(job.isActive)
 
             clickTaskWindowTag("task-window-close")
-            waitUntil(timeoutMillis = TASK_WINDOW_WAIT_MILLIS) { runOnUiThread { visibleTaskWindows().isEmpty() } }
+            waitUntil(timeoutMillis = TASK_WINDOW_WAIT_MILLIS) {
+                runOnUiThread { visibleTaskWindows().isEmpty() && !firstWindow.isDisplayable }
+            }
             continueWork.complete(Unit)
             waitUntil(timeoutMillis = TASK_WINDOW_WAIT_MILLIS) {
                 component.tasks.value.single { task -> task.id == "running" }.processedBytes == 50L
@@ -187,7 +189,9 @@ class TaskCenterWindowTest {
                 "task-filter-ACTIVE", "task-filter-FAILED", "task-filter-FINISHED",
             ).forEach { tag -> assertTaskWindowControlIsVisible(tag) }
             clickTaskWindowTag("task-window-close")
-            waitUntil(timeoutMillis = TASK_WINDOW_WAIT_MILLIS) { runOnUiThread { visibleTaskWindows().isEmpty() } }
+            waitUntil(timeoutMillis = TASK_WINDOW_WAIT_MILLIS) {
+                runOnUiThread { visibleTaskWindows().isEmpty() && !window.isDisplayable }
+            }
             assertEquals(3, component.tasks.value.size)
         } finally {
             runOnUiThread { component.dispatch(TaskCenterIntent.Close) }

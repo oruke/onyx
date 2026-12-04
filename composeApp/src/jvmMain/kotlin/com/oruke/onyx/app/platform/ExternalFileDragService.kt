@@ -22,6 +22,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JComponent
 import javax.swing.SwingUtilities
 import javax.swing.TransferHandler
@@ -91,10 +92,14 @@ class JvmExternalFileDragService(
     /** 远程文件预物化使用的后台作用域。 */
     private val materializationScope = CoroutineScope(SupervisorJob() + materializationDispatcher)
 
+    /** 标记临时物化根目录是否真实创建过，避免未拖放时在 uninstall/dispose 反向建目录再删除。 */
+    private val tempRootInitialized = AtomicBoolean(false)
+
     /** 临时物化根目录，应用退出或服务卸载时删除。 */
     private val tempRootDir: Path by lazy {
         val dir = Path.of(System.getProperty("java.io.tmpdir"), "onyx-drag-${UUID.randomUUID()}")
         Files.createDirectories(dir)
+        tempRootInitialized.set(true)
         dir
     }
 
@@ -221,7 +226,18 @@ class JvmExternalFileDragService(
             pendingMaterializeEntries = emptyList()
             edgeDragRequested = false
             exportTriggered = false
+            lastMousePressedEvent = null
+            lastMouseDraggedEvent = null
         }
+    }
+
+    /**
+     * 判断当前是否仍持有 AWT 鼠标事件引用（仅供内存泄漏回归测试验证）。
+     *
+     * @return 仍有未清理鼠标事件引用时返回 `true`。
+     */
+    internal fun hasRetainedMouseEventsForTest(): Boolean {
+        return lastMousePressedEvent != null || lastMouseDraggedEvent != null
     }
 
     /**
@@ -356,12 +372,14 @@ class JvmExternalFileDragService(
             if (event !is MouseEvent) return@AWTEventListener
             when (event.id) {
                 MouseEvent.MOUSE_PRESSED -> {
+                    if (!belongsToInstalledWindow(event)) return@AWTEventListener
                     lastMousePressedEvent = event
                     lastMouseDraggedEvent = null
                     exportTriggered = false
                 }
 
                 MouseEvent.MOUSE_DRAGGED -> {
+                    if (!belongsToInstalledWindow(event)) return@AWTEventListener
                     lastMouseDraggedEvent = event
                     maybeStartSystemDrag(event)
                 }
@@ -380,6 +398,20 @@ class JvmExternalFileDragService(
             AWTEvent.MOUSE_EVENT_MASK or AWTEvent.MOUSE_MOTION_EVENT_MASK,
         )
         awtEventListener = listener
+    }
+
+    /**
+     * 校验鼠标事件是否归属于当前已安装拖放桥接的宿主窗口，避免捕获其他弹窗/副窗口事件钉死已销毁窗口。
+     *
+     * @param event 全局 AWT 鼠标事件。
+     * @return 事件属于当前宿主窗口时返回 `true`。
+     */
+    private fun belongsToInstalledWindow(event: MouseEvent): Boolean {
+        val component = installedComponent ?: return false
+        val targetWindow = SwingUtilities.getWindowAncestor(component) ?: return false
+        val eventComponent = event.component ?: return false
+        val eventWindow = (eventComponent as? java.awt.Window) ?: SwingUtilities.getWindowAncestor(eventComponent)
+        return eventWindow === targetWindow
     }
 
     /**
@@ -439,13 +471,15 @@ class JvmExternalFileDragService(
     }
 
     /**
-     * 移除窗口级鼠标监听并恢复组件原有的 TransferHandler。
+     * 移除窗口级鼠标监听、清空已捕获 AWT 鼠标事件引用并恢复组件原有的 TransferHandler。
      */
     private fun detachWindowBridge() {
         awtEventListener?.let { listener ->
             Toolkit.getDefaultToolkit().removeAWTEventListener(listener)
         }
         awtEventListener = null
+        lastMousePressedEvent = null
+        lastMouseDraggedEvent = null
         restoreOriginalTransferHandler()
     }
 
@@ -498,9 +532,10 @@ class JvmExternalFileDragService(
     }
 
     /**
-     * 删除服务创建的临时物化目录。
+     * 删除服务创建的临时物化目录；若从未初始化则直接跳过，避免无意义创建再删除。
      */
     private fun cleanupTempRoot() {
+        if (!tempRootInitialized.get()) return
         runCatching {
             if (Files.exists(tempRootDir)) {
                 Files.walk(tempRootDir).use { stream ->

@@ -57,21 +57,23 @@ private val cachedFullSourceImage: BufferedImage? by lazy {
     OnyxStartupPreloader.peekLogoImage() ?: loadBufferedImageFromResources(fullLogoResourcePaths)
 }
 
+/** 进程级复用的窗口高分图标绘制器，避免每次开关主窗/对话框重复分配未释放的全分辨率 Skia 位图。 */
+private val cachedWindowIconPainter: Painter? by lazy {
+    runCatching {
+        (OnyxStartupPreloader.peekLogoImage() ?: cachedFullSourceImage)
+            ?.toComposeImageBitmap()
+            ?.let { bitmap -> BitmapPainter(image = bitmap, filterQuality = FilterQuality.High) }
+    }.getOrNull()
+}
+
 /**
- * 优先复用启动预加载缓存的 Onyx 窗口级高分图标 [Painter]，供原生窗口装饰、任务栏与大图展示复用。
+ * 优先复用进程级缓存的 Onyx 窗口级高分图标 [Painter]，供原生窗口装饰、任务栏与弹窗共享，避免重复分配原生位图。
  *
  * @return 应用高分辨率窗口图标绘制器。
  */
 @Composable
 internal fun rememberOnyxWindowIconPainter(): Painter {
-    val preloadedPainter = remember {
-        runCatching {
-            (OnyxStartupPreloader.peekLogoImage() ?: cachedFullSourceImage)
-                ?.toComposeImageBitmap()
-                ?.let { bitmap -> BitmapPainter(image = bitmap, filterQuality = FilterQuality.High) }
-        }.getOrNull()
-    }
-    return preloadedPainter ?: painterResource(Res.drawable.onyx_logo)
+    return cachedWindowIconPainter ?: painterResource(Res.drawable.onyx_logo)
 }
 
 /**

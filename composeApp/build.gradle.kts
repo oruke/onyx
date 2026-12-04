@@ -122,7 +122,12 @@ compose.desktop {
             modules("java.sql")
             packageName = "Onyx"
             packageVersion = appVersion
-            description = "Professional dual-pane file manager"
+            // Windows 任务管理器「进程」页签直接展示 PE FileDescription（由 jpackage --description 写入），
+            // 因此 Windows 打包固定使用应用名 "Onyx"，避免显示冗长英文描述。
+            val isWindowsBuild = providers.systemProperty("os.name")
+                .map { name -> name.lowercase().contains("win") }
+                .getOrElse(false)
+            description = if (isWindowsBuild) "Onyx" else "Professional dual-pane file manager"
             vendor = "oruke"
 
             windows {

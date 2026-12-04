@@ -1,8 +1,11 @@
 package com.oruke.onyx.vfs.webdav
 
+import com.oruke.onyx.core.model.VFile
+import com.oruke.onyx.core.model.VFileKind
 import com.oruke.onyx.vfs.api.VfsAuthContext
 import com.oruke.onyx.vfs.api.VfsProviderError
 import com.oruke.onyx.vfs.api.VfsProviderException
+import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineBase
 import io.ktor.client.engine.HttpClientEngineConfig
@@ -10,8 +13,14 @@ import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.utils.io.InternalAPI
+import java.net.InetSocketAddress
 import java.nio.channels.UnresolvedAddressException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -110,6 +119,55 @@ class WebDavSpecialCharsAndTimeoutTest {
         val ownedClient = KtorWebDavClient()
         ownedClient.close()
         ownedClient.close()
+    }
+
+    /**
+     * 验证 `readFile()` 为真实流式传输：服务端写出首批分块后即阻塞等待栅栏，
+     * 客户端在服务端未发完响应体前必须立即收到首个数据块，绝不触发全量进堆缓冲死锁。
+     */
+    @Test
+    fun readFileStreamsFirstChunkBeforeServerCompletesResponseBody() = runBlocking {
+        val releaseTail = CountDownLatch(1)
+        val serverExecutor = Executors.newSingleThreadExecutor()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = serverExecutor
+        server.createContext("/dav/stream.bin") { exchange ->
+            exchange.sendResponseHeaders(200, 0L)
+            exchange.responseBody.use { out ->
+                out.write(ByteArray(32 * 1024) { 0x5A })
+                out.flush()
+                releaseTail.await(5, TimeUnit.SECONDS)
+                runCatching {
+                    out.write(ByteArray(8 * 1024) { 0x3C })
+                    out.flush()
+                }
+            }
+        }
+        server.start()
+        val client = KtorWebDavClient()
+        try {
+            val location = "webdav://127.0.0.1:${server.address.port}/dav/stream.bin"
+            val entry = VFile(
+                id = location,
+                name = "stream.bin",
+                location = location,
+                parentLocation = "webdav://127.0.0.1:${server.address.port}/dav/",
+                kind = VFileKind.FILE,
+                sizeBytes = null,
+                modifiedAtEpochMillis = null,
+                hidden = false,
+                capabilities = emptySet(),
+            )
+            val source = client.readFile(entry, VfsAuthContext.None)
+            val firstChunk = withTimeout(3_000L) { source.chunks.first() }
+            assertTrue(firstChunk.isNotEmpty(), "流式读取必须在服务端发完响应体前返回首个数据块")
+            assertEquals(0x5A.toByte(), firstChunk.first())
+        } finally {
+            releaseTail.countDown()
+            client.close()
+            server.stop(0)
+            serverExecutor.shutdownNow()
+        }
     }
 }
 

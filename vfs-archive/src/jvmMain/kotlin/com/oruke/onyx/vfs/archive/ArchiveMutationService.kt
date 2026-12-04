@@ -152,30 +152,35 @@ class ZipArchiveMutationService {
             "压缩包不存在: $archivePath"
         }
         val parent = archive.parent ?: Path.of(".")
-        val temp = Files.createTempFile(parent, "${archive.fileName}.", ".tmp")
-        val backup = Files.createTempFile(parent, "${archive.fileName}.", ".bak")
+        var temp: Path? = null
+        var backup: Path? = null
         var backupReady = false
-        val mutationResult = runCatching {
-            Files.copy(archive, backup, StandardCopyOption.REPLACE_EXISTING)
-            backupReady = true
-            ZipArchiveSource(archive).use { source ->
-                ZipOutputStream(Files.newOutputStream(temp)).use { output ->
-                    mutation(source, output)
-                }
-            }
-            moveReplacing(temp, archive)
-        }
         try {
+            val createdTemp = Files.createTempFile(parent, "${archive.fileName}.", ".tmp")
+            temp = createdTemp
+            val createdBackup = Files.createTempFile(parent, "${archive.fileName}.", ".bak")
+            backup = createdBackup
+            val mutationResult = runCatching {
+                Files.copy(archive, createdBackup, StandardCopyOption.REPLACE_EXISTING)
+                backupReady = true
+                ZipArchiveSource(archive).use { source ->
+                    ZipOutputStream(Files.newOutputStream(createdTemp)).use { output ->
+                        mutation(source, output)
+                    }
+                }
+                moveReplacing(createdTemp, archive)
+            }
             mutationResult.getOrElse { failure ->
                 if (backupReady) {
-                    runCatching { restoreBackup(backup, archive) }
+                    runCatching { restoreBackup(createdBackup, archive) }
                         .onFailure { rollbackFailure -> failure.addSuppressed(rollbackFailure) }
                 }
                 throw ArchiveMutationException("保存压缩包失败，已回滚: $archivePath", failure)
             }
         } finally {
-            Files.deleteIfExists(temp)
-            Files.deleteIfExists(backup)
+            // 逐项隔离清理临时文件与备份文件，防止删除 temp 失败时跳过与原压缩包等大的 backup 文件。
+            temp?.let { path -> runCatching { Files.deleteIfExists(path) } }
+            backup?.let { path -> runCatching { Files.deleteIfExists(path) } }
         }
     }
 

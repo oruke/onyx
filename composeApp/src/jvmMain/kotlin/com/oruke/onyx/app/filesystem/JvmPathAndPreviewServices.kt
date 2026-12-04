@@ -20,6 +20,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.UUID
 import javax.imageio.ImageIO
 import kotlin.io.path.pathString
 import kotlin.coroutines.cancellation.CancellationException
@@ -810,19 +811,24 @@ internal class JvmFileTypeService : FileTypeService {
 }
 
 /**
- * 将压缩包内文件解压到临时位置后，通过统一外部打开服务交给系统应用。
+ * 将压缩包内文件流式解压到有界临时目录后，通过统一外部打开服务交给系统应用。
+ *
+ * 采用按需流式落盘 + 会话目录容量裁剪，替代整文件 `extractToBytes()` 进堆与 `File.deleteOnExit()` 静态钩子累积。
  *
  * @param archiveService 读取归档条目内容的统一服务。
  * @param externalOpenService 打开已提取本地文件的平台入口。
+ * @param tempRootDirectory 临时解压会话根目录，默认使用系统临时目录下的专用子目录。
  */
 internal class JvmArchiveEntryOpenService(
     /** 提取原始归档条目内容的统一服务。 */
     private val archiveService: ArchiveService,
     /** 启动本地文件默认应用的统一入口。 */
     private val externalOpenService: ExternalOpenService,
+    /** 受控临时解压会话根目录，避免使用 `File.deleteOnExit()` 泄漏 JDK 静态路径集合。 */
+    private val tempRootDirectory: Path = Path.of(System.getProperty("java.io.tmpdir"), "onyx-archive-open"),
 ) : ArchiveEntryOpenService {
     /**
-     * 校验并提取单个归档文件，向界面返回可本地化的校验失败或原始底层异常。
+     * 校验并流式提取单个归档文件，向界面返回可本地化的校验失败或原始底层异常。
      *
      * @param entry 待打开的统一归档文件条目。
      * @return 已启动的临时本地文件条目，或保留错误诊断的失败结果。
@@ -834,18 +840,77 @@ internal class JvmArchiveEntryOpenService(
             if (innerPath.isBlank()) {
                 throw LocalizedException(I18nMessage(MessageKey.MSG_ARCHIVE_ENTRY_PATH_EMPTY))
             }
-            val bytes = archiveService.extractToBytes(archivePath, innerPath).getOrThrow()
-                ?: throw LocalizedException(I18nMessage(MessageKey.MSG_ARCHIVE_ENTRY_NOT_FOUND, innerPath))
-            if (bytes.isEmpty()) {
-                throw LocalizedException(I18nMessage(MessageKey.MSG_ARCHIVE_ENTRY_EMPTY, innerPath))
+            Files.createDirectories(tempRootDirectory)
+            pruneExpiredSessionDirectories(tempRootDirectory, MAX_OPENED_ARCHIVE_SESSIONS - 1)
+            val tempDir = Files.createDirectories(tempRootDirectory.resolve("session-${UUID.randomUUID()}"))
+            var openedSuccessfully = false
+            try {
+                val extractResult = archiveService.extractEntriesToTemp(
+                    archivePath = archivePath,
+                    entryPaths = listOf(innerPath),
+                    targetDir = tempDir.toString(),
+                )
+                extractResult.exceptionOrNull()?.let { failure ->
+                    if (failure.message?.contains("未找到匹配的条目") == true) {
+                        throw LocalizedException(I18nMessage(MessageKey.MSG_ARCHIVE_ENTRY_NOT_FOUND, innerPath))
+                    }
+                    throw failure
+                }
+                val extractedName = innerPath.trimEnd('/').substringAfterLast('/')
+                val extractedFile = tempDir.resolve(extractedName).takeIf { Files.isRegularFile(it) }
+                    ?: tempDir.resolve(entry.name).takeIf { Files.isRegularFile(it) }
+                    ?: throw LocalizedException(I18nMessage(MessageKey.MSG_ARCHIVE_ENTRY_NOT_FOUND, innerPath))
+                if (Files.size(extractedFile) == 0L) {
+                    throw LocalizedException(I18nMessage(MessageKey.MSG_ARCHIVE_ENTRY_EMPTY, innerPath))
+                }
+                entry.copy(location = extractedFile.toString()).also { tempEntry ->
+                    externalOpenService.open(tempEntry).getOrThrow()
+                    openedSuccessfully = true
+                }
+            } finally {
+                if (!openedSuccessfully) {
+                    deleteDirectoryRecursivelyQuietly(tempDir)
+                }
             }
-            val tempDir = Files.createTempDirectory("onyx-archive-")
-            val tempFile = tempDir.resolve(entry.name)
-            Files.write(tempFile, bytes)
-            tempFile.toFile().deleteOnExit()
-            tempDir.toFile().deleteOnExit()
-            entry.copy(location = tempFile.toString()).also { tempEntry ->
-                externalOpenService.open(tempEntry).getOrThrow()
+        }
+    }
+
+    private companion object {
+        /** 外部打开归档临时会话保留上限，超出后按最旧修改时间清理。 */
+        const val MAX_OPENED_ARCHIVE_SESSIONS = 32
+
+        /**
+         * 清理超出上限的旧临时解压会话目录，防止长期运行后磁盘无限堆积。
+         *
+         * @param root 临时会话根目录。
+         * @param maxRetained 允许保留的最大旧会话目录数。
+         */
+        fun pruneExpiredSessionDirectories(root: Path, maxRetained: Int) {
+            runCatching {
+                val sessions = Files.list(root).use { stream ->
+                    stream.filter { path -> Files.isDirectory(path) }.toList()
+                }
+                if (sessions.size <= maxRetained) return
+                sessions
+                    .sortedBy { path -> runCatching { Files.getLastModifiedTime(path).toMillis() }.getOrDefault(0L) }
+                    .take(sessions.size - maxRetained)
+                    .forEach(::deleteDirectoryRecursivelyQuietly)
+            }
+        }
+
+        /**
+         * 递归删除指定临时目录及其内容，忽略单个文件仍被外部应用占用的清理异常。
+         *
+         * @param directory 待清理目录。
+         */
+        fun deleteDirectoryRecursivelyQuietly(directory: Path) {
+            runCatching {
+                if (!Files.exists(directory)) return
+                Files.walk(directory).use { stream ->
+                    stream.sorted(Comparator.reverseOrder()).forEach { path ->
+                        runCatching { Files.deleteIfExists(path) }
+                    }
+                }
             }
         }
     }

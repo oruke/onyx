@@ -100,17 +100,22 @@ class DirectoryComparisonUseCase(
         recursive: Boolean,
     ): Map<String, VFile> {
         val result = linkedMapOf<String, VFile>()
-        val directories = ArrayDeque<String>()
-        directories += rootLocation
+        val visited = hashSetOf(rootLocation)
+        val directories = ArrayDeque<Pair<String, Int>>()
+        directories += rootLocation to 0
         while (directories.isNotEmpty()) {
             currentCoroutineContext().ensureActive()
-            val current = directories.removeFirst()
+            val (current, depth) = directories.removeFirst()
             val entries = fileRepository.list(current).getOrThrow()
             entries.forEach { entry ->
                 val key = entry.relativeKey(rootLocation)
                 result[key] = entry
-                if (recursive && entry.kind == VFileKind.DIRECTORY) {
-                    directories += entry.location
+                val shouldRecurse = recursive &&
+                    entry.kind == VFileKind.DIRECTORY &&
+                    depth < MAX_COMPARISON_DEPTH &&
+                    visited.add(entry.location)
+                if (shouldRecurse) {
+                    directories += entry.location to (depth + 1)
                 }
             }
         }
@@ -150,6 +155,9 @@ class DirectoryComparisonUseCase(
         )
     }
 }
+
+/** 目录递归比较允许的最大嵌套深度，防止符号链接或挂载回环导致无限展开与 OOM。 */
+private const val MAX_COMPARISON_DEPTH = 64
 
 /**
  * 计算条目相对比较根目录的稳定 key。

@@ -48,6 +48,8 @@ internal class FileTransferDelegate(
     onCopySucceeded: suspend (CompletedTransferHistory) -> Unit = {},
     /** 冲突或部分完成导致无法可靠反向执行时，停止暴露旧历史。 */
     onHistoryInvalidated: () -> Unit = {},
+    /** 所属窗口/根组件的重试回调归属标识；销毁窗口时按此标识解绑全局任务重试闭包。 */
+    retryOwnerId: String? = null,
 ) {
     /** 冲突待决期间的原始请求；不会被当前新选择或剪贴板覆盖。 */
     var pendingTransferRequest: PendingTransferRequest? = null
@@ -57,7 +59,7 @@ internal class FileTransferDelegate(
     private val transferTasks = FileTransferTaskDelegate(
         fileCommandService, taskOrchestrator, clipboardManager, providerRegistry, onDirectoryChange,
         onRefreshDirectories, onRemovalStarted, onRemovalFinished, onMoveSucceeded, onCopySucceeded,
-        onHistoryInvalidated,
+        onHistoryInvalidated, retryOwnerId,
     )
 
     /**

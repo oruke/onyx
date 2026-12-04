@@ -8,6 +8,7 @@ import net.sf.sevenzipjbinding.IInArchive
 import net.sf.sevenzipjbinding.ISequentialOutStream
 import net.sf.sevenzipjbinding.PropID
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Path
@@ -102,7 +103,7 @@ internal class FileExtractCallback(
     private val prefix: String,
     private val password: String? = null,
     private val progressSink: ArchiveProgressSink = ArchiveProgressSink.NoOp,
-) : IArchiveExtractCallback, ICryptoGetTextPassword {
+) : IArchiveExtractCallback, ICryptoGetTextPassword, Closeable {
     /** 当前条目的输出流。 */
     private var currentOutputStream: FileOutputStream? = null
 
@@ -157,6 +158,8 @@ internal class FileExtractCallback(
             outputFile.mkdirs()
             null
         } else {
+            // 防御性关闭可能尚未收尾的旧条目输出流，避免 7-Zip 异常跳过 setOperationResult 时句柄泄漏。
+            closeCurrentOutputStreamQuietly()
             outputFile.parentFile?.mkdirs()
             val output = FileOutputStream(outputFile)
             currentOutputStream = output
@@ -171,8 +174,7 @@ internal class FileExtractCallback(
     override fun prepareOperation(extractAskMode: ExtractAskMode) = Unit
 
     override fun setOperationResult(extractOperationResult: ExtractOperationResult) {
-        currentOutputStream?.close()
-        currentOutputStream = null
+        closeCurrentOutputStreamQuietly()
         if (extractOperationResult != ExtractOperationResult.OK) {
             currentOutputFile?.let { file ->
                 if (file.exists()) file.delete()
@@ -180,6 +182,19 @@ internal class FileExtractCallback(
             errors.add(formatExtractError(extractOperationResult))
         }
         currentOutputFile = null
+    }
+
+    /** 关闭解压回调尚未释放的底层文件输出流，避免异常/取消路径在 Windows 下遗留独占文件锁与 FD 泄漏。 */
+    override fun close() {
+        closeCurrentOutputStreamQuietly()
+        currentOutputFile = null
+    }
+
+    /** 安全关闭当前条目输出流并清空引用。 */
+    private fun closeCurrentOutputStreamQuietly() {
+        val stream = currentOutputStream ?: return
+        currentOutputStream = null
+        runCatching(stream::close)
     }
 
     /**

@@ -27,6 +27,9 @@ import kotlinx.coroutines.withContext
 /** 暂停期间检查恢复状态的间隔，不阻塞主线程。 */
 private const val TRANSFER_PAUSE_POLL_INTERVAL_MS = 200L
 
+/** 单个传输任务在内存中保留的错误明细上限，避免海量条目连续失败时产生 O(N^2) 复制与无界堆膨胀。 */
+private const val MAX_RECORDED_TASK_ERRORS = 200
+
 /** 编排文件传输后台任务、真实目录结果、选择续接与可逆历史登记。 */
 internal class FileTransferTaskDelegate(
     /** 统一文件命令能力。 */
@@ -51,6 +54,8 @@ internal class FileTransferTaskDelegate(
     onCopySucceeded: suspend (CompletedTransferHistory) -> Unit,
     /** 冲突或部分完成时移除已不可靠的旧历史。 */
     private val onHistoryInvalidated: () -> Unit,
+    /** 所属窗口的重试处理器归属标识，销毁窗口时用于从全局任务编排器解绑。 */
+    private val retryOwnerId: String? = null,
 ) {
     /** 按 Provider 实际结果发出逐项传输进度。 */
     private val transferUseCase = FileTransferUseCase(fileCommandService, providerRegistry)
@@ -84,6 +89,7 @@ internal class FileTransferTaskDelegate(
         val createdIntermediateDirs = mutableListOf<VFile>()
         val completedEntryIds = ConcurrentHashMap.newKeySet<String>()
         val recordedErrors = mutableListOf<TaskError>()
+        var totalEntryFailureCount = 0
         var firstEntryFailure: Throwable? = null
         var skippedCount = 0
         val pauseFlag = taskOrchestrator.getOrCreatePauseFlag(taskId)
@@ -130,11 +136,12 @@ internal class FileTransferTaskDelegate(
                     applyTaskProgress(taskId, progress)
                     progress.entryFailure?.let { entryFailure ->
                         if (firstEntryFailure == null) firstEntryFailure = entryFailure.cause
+                        totalEntryFailureCount += 1
                         recordSingleEntryFailure(taskId, operation, entryFailure, recordedErrors)
                     }
                 }
 
-                if (recordedErrors.isEmpty()) {
+                if (totalEntryFailureCount == 0) {
                     recordHistorySafelyAfterCommit(
                         taskId = taskId,
                         structure = structure,
@@ -151,6 +158,7 @@ internal class FileTransferTaskDelegate(
                         operation = operation,
                         completedCount = completedEntryIds.size,
                         skippedCount = skippedCount,
+                        failedCount = totalEntryFailureCount,
                         recordedErrors = recordedErrors.toList(),
                         firstFailure = firstEntryFailure,
                         createdDirectories = createdIntermediateDirs,
@@ -190,7 +198,7 @@ internal class FileTransferTaskDelegate(
         conflictStrategies: Map<String, TransferConflictStrategy>,
         completedEntryIds: Set<String>,
     ) {
-        taskOrchestrator.registerRetryHandler(taskId) {
+        taskOrchestrator.registerRetryHandler(taskId = taskId, ownerId = retryOwnerId) {
             val remainingIds = structure.entries
                 .mapNotNullTo(LinkedHashSet()) { entry -> entry.id.takeIf { id -> id !in completedEntryIds } }
             val retryStructure = if (remainingIds.isEmpty() || remainingIds.size == structure.entries.size) {
@@ -288,6 +296,7 @@ internal class FileTransferTaskDelegate(
         operation: FileTransferOperation,
         completedCount: Int,
         skippedCount: Int,
+        failedCount: Int,
         recordedErrors: List<TaskError>,
         firstFailure: Throwable?,
         createdDirectories: List<VFile>,
@@ -304,7 +313,7 @@ internal class FileTransferTaskDelegate(
             detail = partialTransferFailureMessageFor(
                 operation = operation,
                 committedCount = committedCount,
-                failedCount = recordedErrors.size,
+                failedCount = failedCount,
                 targetDirectoryLocation = structure.targetDirectoryLocation,
                 firstFailure = firstFailure,
             ),
@@ -430,6 +439,7 @@ internal class FileTransferTaskDelegate(
             "单条目文件传输失败 (${operation.name}): ${entryFailure.entry.location}",
             entryFailure.cause,
         )
+        if (recordedErrors.size >= MAX_RECORDED_TASK_ERRORS) return
         recordedErrors += entryFailure.cause.toTaskError(
             entry = entryFailure.entry,
             targetDirectoryLocation = entryFailure.targetDirectoryLocation,
@@ -487,6 +497,6 @@ internal class FileTransferTaskDelegate(
                 errors = failure.toTaskErrors(errorEntries, targetDirectoryLocation),
             )
         )
-        taskOrchestrator.registerRetryHandler(taskId, retry)
+        taskOrchestrator.registerRetryHandler(taskId = taskId, ownerId = retryOwnerId, retry = retry)
     }
 }

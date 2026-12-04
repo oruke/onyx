@@ -2,6 +2,7 @@ package com.oruke.onyx.ui
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import com.oruke.onyx.app.filesystem.ManagedBitmapRegistry
 import com.oruke.onyx.app.platform.DesktopOperatingSystem
 import com.oruke.onyx.app.platform.currentDesktopOperatingSystem
 import com.sun.jna.Memory
@@ -51,29 +52,46 @@ internal object SystemFileIconLoader {
         "exe", "lnk", "ico", "cur", "ani", "scr", "appref-ms", "url",
     )
 
-    /** 扩展名级有界 LRU 图标缓存（键为 `v2:ext:large`），避免海量非常规扩展名无限增长。 */
+    /** 扩展名级有界 LRU 图标缓存（键为 `v2:ext:large`），淘汰时联动引用计数显式释放原生 Skia 位图。 */
     private val extensionCache: MutableMap<String, Optional<ImageBitmap>> =
         Collections.synchronizedMap(
             object : LinkedHashMap<String, Optional<ImageBitmap>>(128, 0.75f, true) {
                 override fun removeEldestEntry(
                     eldest: MutableMap.MutableEntry<String, Optional<ImageBitmap>>?,
-                ): Boolean = size > MAX_EXTENSION_CACHE_SIZE
+                ): Boolean {
+                    val shouldEvict = size > MAX_EXTENSION_CACHE_SIZE
+                    if (shouldEvict) {
+                        eldest?.value?.orElse(null)?.let(ManagedBitmapRegistry::release)
+                    }
+                    return shouldEvict
+                }
             },
         )
 
-    /** 实例路径级有界 LRU 图标缓存（键为 `v2:location:large`）。 */
+    /** 实例路径级有界 LRU 图标缓存（键为 `v2:location:large`），淘汰与清场时显式释放原生 Skia 位图。 */
     private val instanceCache: MutableMap<String, Optional<ImageBitmap>> =
         Collections.synchronizedMap(
             object : LinkedHashMap<String, Optional<ImageBitmap>>(128, 0.75f, true) {
                 override fun removeEldestEntry(
                     eldest: MutableMap.MutableEntry<String, Optional<ImageBitmap>>?,
-                ): Boolean = size > MAX_INSTANCE_CACHE_SIZE
+                ): Boolean {
+                    val shouldEvict = size > MAX_INSTANCE_CACHE_SIZE
+                    if (shouldEvict) {
+                        eldest?.value?.orElse(null)?.let(ManagedBitmapRegistry::release)
+                    }
+                    return shouldEvict
+                }
             },
         )
 
-    /** 清空按具体路径缓存的实例图标，供窗口隐藏入系统托盘时主动降低位图占用。 */
+    /** 清空按具体路径缓存的实例图标，并通过引用计数释放不再展示的原生 Skia 位图。 */
     fun trimInstanceCache() {
-        instanceCache.clear()
+        val evicted = synchronized(instanceCache) {
+            val bitmaps = instanceCache.values.mapNotNull { entry -> entry.orElse(null) }
+            instanceCache.clear()
+            bitmaps
+        }
+        evicted.forEach(ManagedBitmapRegistry::release)
     }
 
     /** Windows 系统图像列表中“未关联未知文件类型”的基准图标索引（smallIconIndex to largeIconIndex）。 */
@@ -144,7 +162,11 @@ internal object SystemFileIconLoader {
                 val rechecked = instanceCache[key]
                 if (rechecked != null) return@synchronized rechecked.orElse(null)
                 val loaded = loadFileInstanceIcon(location.orEmpty(), large)
-                instanceCache[key] = Optional.ofNullable(loaded)
+                if (loaded != null) {
+                    ManagedBitmapRegistry.register(loaded)
+                }
+                val previous = instanceCache.put(key, Optional.ofNullable(loaded))
+                previous?.orElse(null)?.takeIf { it !== loaded }?.let(ManagedBitmapRegistry::release)
                 loaded
             }
         } else {
@@ -157,7 +179,11 @@ internal object SystemFileIconLoader {
                 val rechecked = extensionCache[key]
                 if (rechecked != null) return@synchronized rechecked.orElse(null)
                 val loaded = loadExtensionAssociatedIcon(ext, large)
-                extensionCache[key] = Optional.ofNullable(loaded)
+                if (loaded != null) {
+                    ManagedBitmapRegistry.register(loaded)
+                }
+                val previous = extensionCache.put(key, Optional.ofNullable(loaded))
+                previous?.orElse(null)?.takeIf { it !== loaded }?.let(ManagedBitmapRegistry::release)
                 loaded
             }
         }
@@ -192,31 +218,32 @@ internal object SystemFileIconLoader {
     private fun loadExtensionAssociatedIcon(ext: String, large: Boolean): ImageBitmap? {
         if (currentDesktopOperatingSystem() != DesktopOperatingSystem.WINDOWS) return null
         return runCatching {
-            ensureWindowsComInitialized()
-            val info = ShFileInfo()
-            val sizeFlag = if (large) SHGFI_LARGEICON else SHGFI_SMALLICON
-            val flags = SHGFI_ICON or SHGFI_USEFILEATTRIBUTES or sizeFlag
-            val result = WindowsShell32.INSTANCE.SHGetFileInfoW(
-                WString(".$ext"),
-                FILE_ATTRIBUTE_NORMAL,
-                info,
-                info.size(),
-                flags,
-            )
-            val handle = info.hIcon
-            if (handle == null) {
-                null
-            } else {
-                try {
-                    val unknownIdx = if (large) unknownIconIndices.second else unknownIconIndices.first
-                    val isUnknownDefault = unknownIdx >= 0 && info.iIcon == unknownIdx
-                    if (result == null || isUnknownDefault) {
-                        null
-                    } else {
-                        hIconToImageBitmap(handle, requireChromatic = true)
+            withWindowsComApartment {
+                val info = ShFileInfo()
+                val sizeFlag = if (large) SHGFI_LARGEICON else SHGFI_SMALLICON
+                val flags = SHGFI_ICON or SHGFI_USEFILEATTRIBUTES or sizeFlag
+                val result = WindowsShell32.INSTANCE.SHGetFileInfoW(
+                    WString(".$ext"),
+                    FILE_ATTRIBUTE_NORMAL,
+                    info,
+                    info.size(),
+                    flags,
+                )
+                val handle = info.hIcon
+                if (handle == null) {
+                    null
+                } else {
+                    try {
+                        val unknownIdx = if (large) unknownIconIndices.second else unknownIconIndices.first
+                        val isUnknownDefault = unknownIdx >= 0 && info.iIcon == unknownIdx
+                        if (result == null || isUnknownDefault) {
+                            null
+                        } else {
+                            hIconToImageBitmap(handle, requireChromatic = true)
+                        }
+                    } finally {
+                        User32.INSTANCE.DestroyIcon(handle)
                     }
-                } finally {
-                    User32.INSTANCE.DestroyIcon(handle)
                 }
             }
         }.getOrNull()
@@ -236,24 +263,25 @@ internal object SystemFileIconLoader {
             if (!File(path).exists()) {
                 null
             } else {
-                ensureWindowsComInitialized()
-                val info = ShFileInfo()
-                val sizeFlag = if (large) SHGFI_LARGEICON else SHGFI_SMALLICON
-                val result = WindowsShell32.INSTANCE.SHGetFileInfoW(
-                    WString(path),
-                    0,
-                    info,
-                    info.size(),
-                    SHGFI_ICON or sizeFlag,
-                )
-                val handle = info.hIcon
-                if (handle == null) {
-                    null
-                } else {
-                    try {
-                        if (result == null) null else hIconToImageBitmap(handle, requireChromatic = false)
-                    } finally {
-                        User32.INSTANCE.DestroyIcon(handle)
+                withWindowsComApartment {
+                    val info = ShFileInfo()
+                    val sizeFlag = if (large) SHGFI_LARGEICON else SHGFI_SMALLICON
+                    val result = WindowsShell32.INSTANCE.SHGetFileInfoW(
+                        WString(path),
+                        0,
+                        info,
+                        info.size(),
+                        SHGFI_ICON or sizeFlag,
+                    )
+                    val handle = info.hIcon
+                    if (handle == null) {
+                        null
+                    } else {
+                        try {
+                            if (result == null) null else hIconToImageBitmap(handle, requireChromatic = false)
+                        } finally {
+                            User32.INSTANCE.DestroyIcon(handle)
+                        }
                     }
                 }
             }
@@ -266,57 +294,78 @@ internal object SystemFileIconLoader {
         large: Boolean,
     ): ImageBitmap? {
         return runCatching {
-            ensureWindowsComInitialized()
-            val largeArr = arrayOfNulls<WinDef.HICON>(1)
-            val smallArr = arrayOfNulls<WinDef.HICON>(1)
-            val extracted = WindowsShell32.INSTANCE.ExtractIconExW(
-                WString(filePath),
-                iconIndex,
-                largeArr,
-                smallArr,
-                1,
-            )
-            val target = if (large) largeArr[0] ?: smallArr[0] else smallArr[0] ?: largeArr[0]
-            try {
-                if (extracted <= 0 || target == null) {
-                    null
-                } else {
-                    hIconToImageBitmap(target, requireChromatic = false)
+            withWindowsComApartment {
+                val largeArr = arrayOfNulls<WinDef.HICON>(1)
+                val smallArr = arrayOfNulls<WinDef.HICON>(1)
+                val extracted = WindowsShell32.INSTANCE.ExtractIconExW(
+                    WString(filePath),
+                    iconIndex,
+                    largeArr,
+                    smallArr,
+                    1,
+                )
+                val target = if (large) largeArr[0] ?: smallArr[0] else smallArr[0] ?: largeArr[0]
+                try {
+                    if (extracted <= 0 || target == null) {
+                        null
+                    } else {
+                        hIconToImageBitmap(target, requireChromatic = false)
+                    }
+                } finally {
+                    largeArr[0]?.let(User32.INSTANCE::DestroyIcon)
+                    smallArr[0]?.let(User32.INSTANCE::DestroyIcon)
                 }
-            } finally {
-                largeArr[0]?.let(User32.INSTANCE::DestroyIcon)
-                smallArr[0]?.let(User32.INSTANCE::DestroyIcon)
             }
         }.getOrNull()
     }
 
     private fun queryVirtualExtensionIconIndex(virtualName: String, large: Boolean): Int {
         return runCatching {
-            ensureWindowsComInitialized()
-            val info = ShFileInfo()
-            val sizeFlag = if (large) SHGFI_LARGEICON else SHGFI_SMALLICON
-            val result = WindowsShell32.INSTANCE.SHGetFileInfoW(
-                WString(virtualName),
-                FILE_ATTRIBUTE_NORMAL,
-                info,
-                info.size(),
-                SHGFI_ICON or SHGFI_USEFILEATTRIBUTES or sizeFlag,
-            )
-            try {
-                if (result == null) -1 else info.iIcon
-            } finally {
-                info.hIcon?.let(User32.INSTANCE::DestroyIcon)
+            withWindowsComApartment {
+                val info = ShFileInfo()
+                val sizeFlag = if (large) SHGFI_LARGEICON else SHGFI_SMALLICON
+                val result = WindowsShell32.INSTANCE.SHGetFileInfoW(
+                    WString(virtualName),
+                    FILE_ATTRIBUTE_NORMAL,
+                    info,
+                    info.size(),
+                    SHGFI_ICON or SHGFI_USEFILEATTRIBUTES or sizeFlag,
+                )
+                try {
+                    if (result == null) -1 else info.iIcon
+                } finally {
+                    info.hIcon?.let(User32.INSTANCE::DestroyIcon)
+                }
             }
         }.getOrDefault(-1)
     }
 }
 
-private fun ensureWindowsComInitialized() {
-    runCatching {
-        com.sun.jna.platform.win32.Ole32.INSTANCE.CoInitializeEx(
+/**
+ * 在当前调用线程上按成对规则初始化并释放 Windows COM STA 公寓，
+ * 避免 `Dispatchers.IO` 弹性线程池累积未配对的 COM 引用计数与隐藏 OLE 句柄。
+ *
+ * 仅当 `CoInitializeEx` 返回成功码（`S_OK` / `S_FALSE`，即 HRESULT >= 0）时在 `finally` 中调用 `CoUninitialize`；
+ * 若线程此前已按其他并发模型初始化（`RPC_E_CHANGED_MODE`），不得误调用 `CoUninitialize`。
+ *
+ * @param block 需要在 COM 环境下执行的 Win32 Shell 图标查询逻辑。
+ * @return 查询逻辑返回值。
+ */
+private inline fun <T> withWindowsComApartment(block: () -> T): T {
+    val ole32 = com.sun.jna.platform.win32.Ole32.INSTANCE
+    val initResult = runCatching {
+        ole32.CoInitializeEx(
             Pointer.NULL,
             com.sun.jna.platform.win32.Ole32.COINIT_APARTMENTTHREADED,
         )
+    }.getOrNull()
+    val shouldUninitialize = initResult != null && initResult.toInt() >= 0
+    return try {
+        block()
+    } finally {
+        if (shouldUninitialize) {
+            runCatching { ole32.CoUninitialize() }
+        }
     }
 }
 

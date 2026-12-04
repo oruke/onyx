@@ -31,6 +31,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.jewel.ui.ComponentStyling
@@ -72,7 +73,7 @@ internal object OnyxStartupPreloader {
     private val preloadedSession = AtomicReference<Deferred<Result<AppSessionSnapshot?>>?>(null)
 
     /** 预加载的首屏本地目录条目任务表（规范化路径 -> 目录读取任务）。 */
-    private val preloadedDirectories = ConcurrentHashMap<String, Deferred<Result<List<VFile>>>>()
+    internal val preloadedDirectories = ConcurrentHashMap<String, Deferred<Result<List<VFile>>>>()
 
     /** 预解码的应用图标缓存。 */
     private val preloadedLogoImage = AtomicReference<BufferedImage?>(null)
@@ -137,6 +138,12 @@ internal object OnyxStartupPreloader {
                 warmUpKoinAndThemeClasses()
             },
         )
+
+        // 冷启动窗口期结束后自动清理未被消费的预加载目录，防止 CLI 覆盖路径或静默后台启动场景永久滞留大目录快照。
+        ioScope.launch {
+            delay(STARTUP_PRELOAD_TTL_MILLIS)
+            clearUnusedPreloads()
+        }
     }
 
     /**
@@ -194,6 +201,16 @@ internal object OnyxStartupPreloader {
         preloadedDirectories.remove(location)
 
     /**
+     * 取消并清空全部尚未消费的启动期目录预加载任务，释放静态单例持有的目录条目快照。
+     */
+    fun clearUnusedPreloads() {
+        val entries = preloadedDirectories.keys.toList()
+        entries.forEach { key ->
+            preloadedDirectories.remove(key)?.cancel()
+        }
+    }
+
+    /**
      * 读取已预解码的应用图标（若尚未完成则现场读取）。
      *
      * @return 应用图标图像，不可读时返回 `null`。
@@ -203,8 +220,31 @@ internal object OnyxStartupPreloader {
     }
 }
 
+/**
+ * 注入测试用目录预加载任务（仅供内存释放回归测试使用）。
+ *
+ * @param location 目录位置。
+ * @param deferred 预加载任务。
+ */
+internal fun OnyxStartupPreloader.putPreloadedDirectoryForTest(
+    location: String,
+    deferred: Deferred<Result<List<VFile>>>,
+) {
+    preloadedDirectories[location] = deferred
+}
+
+/**
+ * 返回当前尚未消费的预加载目录数量（仅供诊断与测试校验）。
+ *
+ * @return 未消费预加载条目数。
+ */
+internal fun OnyxStartupPreloader.pendingDirectoryPreloadCountForTest(): Int = preloadedDirectories.size
+
 /** 纳秒转毫秒换算常量。 */
 private const val NANOS_PER_MILLI = 1_000_000L
+
+/** 未消费的启动期目录预加载保留上限（毫秒），超时后自动清理释放内存。 */
+private const val STARTUP_PRELOAD_TTL_MILLIS = 15_000L
 
 /** 根据会话快照提前在后台枚举首屏主次面板的活动本地目录。 */
 private fun preloadInitialDirectories(

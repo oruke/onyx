@@ -23,6 +23,7 @@ import com.oruke.onyx.app.component.RootWindowKind
 import com.oruke.onyx.app.component.SessionRestoreState
 import com.oruke.onyx.app.component.effectiveSettings
 import com.oruke.onyx.app.component.rememberRootComponent
+import com.oruke.onyx.app.filesystem.ManagedBitmapRegistry
 import com.oruke.onyx.app.platform.BindWindowsTaskbarIdentity
 import com.oruke.onyx.app.platform.DesktopFileManagerWindowRequest
 import com.oruke.onyx.app.platform.ExternalFileDragService
@@ -237,6 +238,8 @@ private fun ImageViewerWindow(
                 if (device?.fullScreenWindow === window) {
                     device.fullScreenWindow = null
                 }
+                // 看图器卸载并释放最后一份 UI 位图引用后，立即刷清宽限队列释放原生 Skia 大图像素。
+                ManagedBitmapRegistry.flushPendingCloses()
             }
         }
         TitleBar(

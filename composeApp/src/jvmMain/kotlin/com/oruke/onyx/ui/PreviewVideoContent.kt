@@ -84,6 +84,8 @@ internal fun PreviewVideoContent(
     var frameBitmap by remember(entry.location, entry.modifiedAtEpochMillis, entry.sizeBytes) {
         mutableStateOf<ImageBitmap?>(null)
     }
+    // 与 JvmMediaPreviewService.frameCache 的 ManagedBitmapRegistry 引用计数配对，防止淘汰时渲染中提前释放原生位图。
+    RetainManagedBitmap(frameBitmap)
     var isLoadingFrame by remember(entry.location, entry.modifiedAtEpochMillis, entry.sizeBytes, selectedRatio) {
         mutableStateOf(true)
     }

@@ -70,7 +70,8 @@ internal fun SearchWindow(
     resourceLocale: StateFlow<AppLocale>,
     onWindowSizeChanged: ((width: Int, height: Int, maximized: Boolean?) -> Unit)? = null,
 ) {
-    // 首次打开后保留窗口组合；隐藏再显示不会重新执行列表初始化并覆盖用户滚动位置。
+    // 外层保留 listState 与 windowState，关闭搜索窗口时彻底卸载原生 DecoratedWindow，
+    // 释放 Skiko Direct3D12 渲染上下文与整棵 SearchPanel 树，同时重新打开后仍可还原滚动位置。
     val windowState = rememberWindowState(
         placement = if (settings.searchWindowMaximized) WindowPlacement.Maximized else WindowPlacement.Floating,
         width = settings.searchWindowWidth.dp,
@@ -98,12 +99,12 @@ internal fun SearchWindow(
     }
     val listState = rememberLazyListState()
     var focusRequestNonce by remember { mutableStateOf(0L) }
-    if (state.activationRequest == 0L && !state.visible) return
+    if (!state.visible) return
     OnyxDecoratedWindowTheme(settings) {
         OnyxLocaleEnvironment(resourceLocale) {
             DecoratedWindow(
                 onCloseRequest = actions.onClose,
-                visible = state.visible,
+                visible = true,
                 title = stringResource(Res.string.label_search_title),
                 icon = rememberOnyxWindowIconPainter(),
                 state = windowState,

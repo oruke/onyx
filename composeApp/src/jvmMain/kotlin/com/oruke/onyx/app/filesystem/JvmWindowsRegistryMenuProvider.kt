@@ -37,11 +37,23 @@ internal class JvmWindowsRegistryMenuProvider {
         val target = entries.single().requireSystemLocalPath("system menu actions").toString()
         val commandLine = action.command.toWindowsCommandLine(target)
         val script = Files.createTempFile("onyx-shell-action-", ".cmd")
-        Files.writeString(script, "@echo off\r\n$commandLine\r\n", StandardCharsets.UTF_8)
-        script.toFile().deleteOnExit()
-        ProcessBuilder("cmd.exe", "/d", "/c", "call \"${script}\"")
-            .directory(File(target).parentFile ?: File("."))
-            .start()
+        var processStarted = false
+        try {
+            // 末尾附加自删除命令，消除 File.deleteOnExit() 静态集合永久增长与多日运行临时 .cmd 堆积。
+            val content = "@echo off\r\n$commandLine\r\n(goto) 2>nul & del /f /q \"%~f0\"\r\n"
+            Files.writeString(script, content, StandardCharsets.UTF_8)
+            val process = ProcessBuilder("cmd.exe", "/d", "/c", "call \"${script}\"")
+                .directory(File(target).parentFile ?: File("."))
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+            processStarted = true
+            runCatching { process.outputStream.close() }
+        } finally {
+            if (!processStarted) {
+                runCatching { Files.deleteIfExists(script) }
+            }
+        }
     }
 
     /**

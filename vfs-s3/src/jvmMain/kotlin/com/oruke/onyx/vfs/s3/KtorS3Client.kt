@@ -21,6 +21,7 @@ import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
@@ -175,17 +176,19 @@ class KtorS3Client(
                         authContext = authContext,
                         connectionConfig = connectionConfig,
                     )
-                    val response = httpClient.get(request.url) {
+                    // 使用 prepareGet + execute 维持真实分块流式传输，避免无回调 get() 先把整个对象全量缓冲进 JVM 堆导致 OOM。
+                    httpClient.prepareGet(request.url) {
                         request.headers.forEach { (name, value) -> header(name, value) }
-                    }
-                    response.requireObjectSuccess(entry.location)
-                    val channel = response.bodyAsChannel()
-                    val buffer = ByteArray(CONTENT_BUFFER_SIZE)
-                    while (true) {
-                        val read = channel.readAvailable(buffer, 0, buffer.size)
-                        if (read < 0) break
-                        if (read > 0) {
-                            emit(buffer.copyOf(read))
+                    }.execute { response ->
+                        response.requireObjectSuccess(entry.location)
+                        val channel = response.bodyAsChannel()
+                        val buffer = ByteArray(CONTENT_BUFFER_SIZE)
+                        while (true) {
+                            val read = channel.readAvailable(buffer, 0, buffer.size)
+                            if (read < 0) break
+                            if (read > 0) {
+                                emit(buffer.copyOf(read))
+                            }
                         }
                     }
                 }

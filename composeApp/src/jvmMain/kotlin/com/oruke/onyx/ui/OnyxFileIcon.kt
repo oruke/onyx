@@ -114,6 +114,8 @@ internal fun OnyxFileIcon(
             }
         }
         val resolvedBitmap = systemBitmap
+        // 与 SystemFileIconLoader 的 ManagedBitmapRegistry 引用计数配对，确保缓存淘汰或后台清场不提前释放渲染中位图。
+        RetainManagedBitmap(resolvedBitmap)
         if (resolvedBitmap != null && resolvedBitmap.width > 1 && resolvedBitmap.height > 1) {
             Image(
                 bitmap = resolvedBitmap,
@@ -216,29 +218,32 @@ internal fun OnyxVectorFileTypeIcon(
     size: Dp = 16.dp,
     modifier: Modifier = Modifier,
 ) {
+    // 复用两条原生 Skia Path 缓冲对象，避免滚动与悬停重绘时每帧分配大量堆外 C++ SkPath。
+    val primaryPath = remember { Path() }
+    val secondaryPath = remember { Path() }
     Canvas(modifier = modifier.size(size)) {
         if (category == OnyxFileIconCategory.DIRECTORY) {
-            drawFolderVector(category.primaryColor, category.accentColor)
+            drawFolderVector(category.primaryColor, category.accentColor, primaryPath)
         } else {
-            drawDocumentBase(category.primaryColor, category.accentColor)
+            drawDocumentBase(category.primaryColor, category.accentColor, primaryPath, secondaryPath)
             when (category) {
                 OnyxFileIconCategory.ARCHIVE -> drawArchiveGlyph(category.accentColor)
-                OnyxFileIconCategory.IMAGE -> drawImageGlyph()
-                OnyxFileIconCategory.VIDEO -> drawVideoGlyph()
+                OnyxFileIconCategory.IMAGE -> drawImageGlyph(primaryPath)
+                OnyxFileIconCategory.VIDEO -> drawVideoGlyph(primaryPath)
                 OnyxFileIconCategory.AUDIO -> drawAudioGlyph()
-                OnyxFileIconCategory.PDF -> drawPdfGlyph()
-                OnyxFileIconCategory.WORD_DOC -> drawWordGlyph()
+                OnyxFileIconCategory.PDF -> drawPdfGlyph(primaryPath)
+                OnyxFileIconCategory.WORD_DOC -> drawWordGlyph(primaryPath)
                 OnyxFileIconCategory.SPREADSHEET -> drawSpreadsheetGlyph()
                 OnyxFileIconCategory.PRESENTATION -> drawPresentationGlyph()
-                OnyxFileIconCategory.MARKDOWN -> drawMarkdownGlyph()
-                OnyxFileIconCategory.CODE -> drawCodeGlyph()
+                OnyxFileIconCategory.MARKDOWN -> drawMarkdownGlyph(primaryPath)
+                OnyxFileIconCategory.CODE -> drawCodeGlyph(primaryPath, secondaryPath)
                 OnyxFileIconCategory.CONFIG_DATA -> drawConfigGlyph()
-                OnyxFileIconCategory.SCRIPT_SHELL -> drawShellGlyph(category.accentColor)
+                OnyxFileIconCategory.SCRIPT_SHELL -> drawShellGlyph(category.accentColor, primaryPath)
                 OnyxFileIconCategory.EXECUTABLE -> drawExecutableGlyph()
                 OnyxFileIconCategory.AI_MODEL -> drawAiModelGlyph(category.accentColor)
                 OnyxFileIconCategory.DATABASE -> drawDatabaseGlyph()
                 OnyxFileIconCategory.DISK_IMAGE -> drawDiskImageGlyph()
-                OnyxFileIconCategory.FONT -> drawFontGlyph()
+                OnyxFileIconCategory.FONT -> drawFontGlyph(primaryPath)
                 OnyxFileIconCategory.SHORTCUT_LINK -> drawShortcutGlyph()
                 OnyxFileIconCategory.TEXT,
                 OnyxFileIconCategory.GENERIC,
@@ -249,10 +254,11 @@ internal fun OnyxVectorFileTypeIcon(
 }
 
 @Suppress("MagicNumber")
-private fun DrawScope.drawFolderVector(primary: Color, accent: Color) {
+private fun DrawScope.drawFolderVector(primary: Color, accent: Color, backPath: Path) {
     val w = size.width
     val h = size.height
-    val backPath = Path().apply {
+    backPath.rewind()
+    backPath.apply {
         moveTo(w * 0.08f, h * 0.22f)
         lineTo(w * 0.42f, h * 0.22f)
         lineTo(w * 0.52f, h * 0.34f)
@@ -278,7 +284,7 @@ private fun DrawScope.drawFolderVector(primary: Color, accent: Color) {
 }
 
 @Suppress("MagicNumber")
-private fun DrawScope.drawDocumentBase(primary: Color, accent: Color) {
+private fun DrawScope.drawDocumentBase(primary: Color, accent: Color, bodyPath: Path, earPath: Path) {
     val w = size.width
     val h = size.height
     val left = w * 0.16f
@@ -287,7 +293,8 @@ private fun DrawScope.drawDocumentBase(primary: Color, accent: Color) {
     val bottom = h * 0.92f
     val fold = w * 0.22f
 
-    val bodyPath = Path().apply {
+    bodyPath.rewind()
+    bodyPath.apply {
         moveTo(left, top)
         lineTo(right - fold, top)
         lineTo(right, top + fold)
@@ -297,7 +304,8 @@ private fun DrawScope.drawDocumentBase(primary: Color, accent: Color) {
     }
     drawPath(bodyPath, color = primary)
 
-    val earPath = Path().apply {
+    earPath.rewind()
+    earPath.apply {
         moveTo(right - fold, top)
         lineTo(right - fold, top + fold)
         lineTo(right, top + fold)
@@ -327,7 +335,7 @@ private fun DrawScope.drawArchiveGlyph(accent: Color) {
 }
 
 @Suppress("MagicNumber")
-private fun DrawScope.drawImageGlyph() {
+private fun DrawScope.drawImageGlyph(mountain: Path) {
     val w = size.width
     val h = size.height
     drawCircle(
@@ -335,7 +343,8 @@ private fun DrawScope.drawImageGlyph() {
         radius = w * 0.075f,
         center = Offset(w * 0.36f, h * 0.44f),
     )
-    val mountain = Path().apply {
+    mountain.rewind()
+    mountain.apply {
         moveTo(w * 0.24f, h * 0.78f)
         lineTo(w * 0.42f, h * 0.54f)
         lineTo(w * 0.54f, h * 0.68f)
@@ -347,10 +356,11 @@ private fun DrawScope.drawImageGlyph() {
 }
 
 @Suppress("MagicNumber")
-private fun DrawScope.drawVideoGlyph() {
+private fun DrawScope.drawVideoGlyph(play: Path) {
     val w = size.width
     val h = size.height
-    val play = Path().apply {
+    play.rewind()
+    play.apply {
         moveTo(w * 0.38f, h * 0.40f)
         lineTo(w * 0.66f, h * 0.56f)
         lineTo(w * 0.38f, h * 0.72f)
@@ -372,11 +382,12 @@ private fun DrawScope.drawAudioGlyph() {
 }
 
 @Suppress("MagicNumber")
-private fun DrawScope.drawPdfGlyph() {
+private fun DrawScope.drawPdfGlyph(curve: Path) {
     val w = size.width
     val h = size.height
     val stroke = (w * 0.06f).coerceAtLeast(1.2f)
-    val curve = Path().apply {
+    curve.rewind()
+    curve.apply {
         moveTo(w * 0.30f, h * 0.72f)
         cubicTo(w * 0.42f, h * 0.34f, w * 0.58f, h * 0.34f, w * 0.70f, h * 0.68f)
         cubicTo(w * 0.54f, h * 0.60f, w * 0.42f, h * 0.62f, w * 0.30f, h * 0.72f)
@@ -385,11 +396,12 @@ private fun DrawScope.drawPdfGlyph() {
 }
 
 @Suppress("MagicNumber")
-private fun DrawScope.drawWordGlyph() {
+private fun DrawScope.drawWordGlyph(wPath: Path) {
     val w = size.width
     val h = size.height
     val stroke = (w * 0.06f).coerceAtLeast(1.1f)
-    val wPath = Path().apply {
+    wPath.rewind()
+    wPath.apply {
         moveTo(w * 0.28f, h * 0.38f)
         lineTo(w * 0.38f, h * 0.64f)
         lineTo(w * 0.50f, h * 0.45f)
@@ -435,11 +447,12 @@ private fun DrawScope.drawPresentationGlyph() {
 }
 
 @Suppress("MagicNumber")
-private fun DrawScope.drawMarkdownGlyph() {
+private fun DrawScope.drawMarkdownGlyph(mPath: Path) {
     val w = size.width
     val h = size.height
     val stroke = (w * 0.06f).coerceAtLeast(1.1f)
-    val mPath = Path().apply {
+    mPath.rewind()
+    mPath.apply {
         moveTo(w * 0.26f, h * 0.68f)
         lineTo(w * 0.26f, h * 0.42f)
         lineTo(w * 0.39f, h * 0.56f)
@@ -453,16 +466,18 @@ private fun DrawScope.drawMarkdownGlyph() {
 }
 
 @Suppress("MagicNumber")
-private fun DrawScope.drawCodeGlyph() {
+private fun DrawScope.drawCodeGlyph(leftBracket: Path, rightBracket: Path) {
     val w = size.width
     val h = size.height
     val stroke = (w * 0.065f).coerceAtLeast(1.2f)
-    val leftBracket = Path().apply {
+    leftBracket.rewind()
+    leftBracket.apply {
         moveTo(w * 0.42f, h * 0.42f)
         lineTo(w * 0.27f, h * 0.56f)
         lineTo(w * 0.42f, h * 0.70f)
     }
-    val rightBracket = Path().apply {
+    rightBracket.rewind()
+    rightBracket.apply {
         moveTo(w * 0.58f, h * 0.42f)
         lineTo(w * 0.73f, h * 0.56f)
         lineTo(w * 0.58f, h * 0.70f)
@@ -483,11 +498,12 @@ private fun DrawScope.drawConfigGlyph() {
 }
 
 @Suppress("MagicNumber")
-private fun DrawScope.drawShellGlyph(accent: Color) {
+private fun DrawScope.drawShellGlyph(accent: Color, prompt: Path) {
     val w = size.width
     val h = size.height
     val stroke = (w * 0.065f).coerceAtLeast(1.2f)
-    val prompt = Path().apply {
+    prompt.rewind()
+    prompt.apply {
         moveTo(w * 0.28f, h * 0.42f)
         lineTo(w * 0.46f, h * 0.55f)
         lineTo(w * 0.28f, h * 0.68f)
@@ -556,11 +572,12 @@ private fun DrawScope.drawDiskImageGlyph() {
 }
 
 @Suppress("MagicNumber")
-private fun DrawScope.drawFontGlyph() {
+private fun DrawScope.drawFontGlyph(aPath: Path) {
     val w = size.width
     val h = size.height
     val stroke = (w * 0.065f).coerceAtLeast(1.2f)
-    val aPath = Path().apply {
+    aPath.rewind()
+    aPath.apply {
         moveTo(w * 0.30f, h * 0.74f)
         lineTo(w * 0.50f, h * 0.36f)
         lineTo(w * 0.70f, h * 0.74f)

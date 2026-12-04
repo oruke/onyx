@@ -126,8 +126,16 @@ internal class JvmDirectoryObservationService(
             } catch (failure: Exception) {
                 send(DirectoryWatchEvent.Unavailable(failure))
             }
+            // 监听异常进入回退轮询分支时同样遵守前台活跃态，隐藏入托盘后挂起等待唤醒，避免后台空转。
+            if (!isForeground.value) {
+                isForeground.first { active -> active }
+                send(DirectoryWatchEvent.Verify)
+                continue
+            }
             delay(schedule.delayMillis)
-            send(DirectoryWatchEvent.Verify)
+            if (isForeground.value) {
+                send(DirectoryWatchEvent.Verify)
+            }
         }
     }.flowOn(Dispatchers.IO)
 }

@@ -308,22 +308,23 @@ class ArchiveService(
                 }
                 validateSevenZipExtractionBatch(archive, indicesToExtract, targetDir, prefix)
 
-                val callback = FileExtractCallback(
+                FileExtractCallback(
                     archive = archive,
                     targetDirectory = targetDir,
                     prefix = prefix,
                     password = resolvedPassword,
                     progressSink = progressSink,
-                )
-                archive.extract(
-                    indicesToExtract.toIntArray(),
-                    false,
-                    callback,
-                )
-                if (callback.errors.isNotEmpty()) {
-                    error("解压失败: ${callback.errors.joinToString(", ")}")
+                ).use { callback ->
+                    archive.extract(
+                        indicesToExtract.toIntArray(),
+                        false,
+                        callback,
+                    )
+                    if (callback.errors.isNotEmpty()) {
+                        error("解压失败: ${callback.errors.joinToString(", ")}")
+                    }
+                    callback.completeProgress()
                 }
-                callback.completeProgress()
             }
         }
     }
@@ -841,16 +842,17 @@ class ArchiveService(
                 }
                 validateSevenZipExtractionBatch(archive, targetIndices, targetDirectory, parentPrefix)
 
-                val callback = FileExtractCallback(
+                FileExtractCallback(
                     archive = archive,
                     targetDirectory = targetDirectory,
                     prefix = parentPrefix,
                     password = resolvedPassword,
                     progressSink = progressSink,
-                )
-                archive.extract(targetIndices.toIntArray(), false, callback)
-                if (callback.errors.isNotEmpty()) {
-                    error("解压失败: ${callback.errors.joinToString(", ")}")
+                ).use { callback ->
+                    archive.extract(targetIndices.toIntArray(), false, callback)
+                    if (callback.errors.isNotEmpty()) {
+                        error("解压失败: ${callback.errors.joinToString(", ")}")
+                    }
                 }
             }
         }

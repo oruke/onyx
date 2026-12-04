@@ -41,8 +41,16 @@ class TaskOrchestrator(
     /** 在排队阶段被主动暂停的任务集合；这些任务不得占用全局并发许可，防止饿死后续正常任务。 */
     private val pausedWhileQueuedIds = mutableSetOf<String>()
 
-    /** 失败任务的重试入口。重试会清理旧任务并重新发起同一业务请求。 */
-    private val taskRetryHandlers = mutableMapOf<String, () -> Unit>()
+    /** 失败任务的重试入口。重试会清理旧任务并重新发起同一业务请求，按窗口归属标记以便关窗时释放闭包引用。 */
+    private val taskRetryHandlers = mutableMapOf<String, RegisteredRetryHandler>()
+
+    /** 已注册重试处理器及其可选所属窗口标识。 */
+    private data class RegisteredRetryHandler(
+        /** 注册该重试回调的窗口归属标识；关闭对应窗口时用于批量注销，防止钉死整棵根组件树。 */
+        val ownerId: String?,
+        /** 重试回调动作。 */
+        val action: () -> Unit,
+    )
 
     /** 后台任务并发许可，保证 QUEUED 状态不是只用于展示。 */
     private val taskConcurrency = Semaphore(MAX_CONCURRENT_RUNNING_TASKS)
@@ -234,8 +242,46 @@ class TaskOrchestrator(
      * @param retry 重试动作。
      */
     fun registerRetryHandler(taskId: String, retry: () -> Unit) {
-        taskRetryHandlers[taskId] = retry
+        registerRetryHandler(taskId = taskId, ownerId = null, retry = retry)
+    }
+
+    /**
+     * 注册绑定所属窗口生命周期的任务重试动作；窗口销毁时可按 [ownerId] 统一解绑，防止闭包钉死已关闭窗口。
+     *
+     * @param taskId 任务 id。
+     * @param ownerId 所属窗口或根组件归属标识；应用级无主回调可传 `null`。
+     * @param retry 重试动作。
+     */
+    fun registerRetryHandler(taskId: String, ownerId: String?, retry: () -> Unit) {
+        taskRetryHandlers[taskId] = RegisteredRetryHandler(ownerId = ownerId, action = retry)
         updateTaskFields(taskId) { task -> if (task.canRetry) task else task.copy(canRetry = true) }
+    }
+
+    /**
+     * 注销指定窗口注册的全部失败/取消任务重试闭包，并将对应任务标记为不可重试，释放对已销毁根组件的强引用。
+     *
+     * @param ownerId 已销毁窗口的归属标识。
+     */
+    fun unregisterRetryHandlersForOwner(ownerId: String) {
+        val removedTaskIds = mutableSetOf<String>()
+        val iterator = taskRetryHandlers.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.value.ownerId == ownerId) {
+                removedTaskIds += entry.key
+                iterator.remove()
+            }
+        }
+        if (removedTaskIds.isEmpty()) return
+        replaceTasks(
+            _tasks.value.map { task ->
+                if (task.id in removedTaskIds && task.canRetry) {
+                    task.copy(canRetry = false)
+                } else {
+                    task
+                }
+            },
+        )
     }
 
     /**
@@ -329,7 +375,7 @@ class TaskOrchestrator(
      * @param taskId 任务 id。
      */
     fun retryTask(taskId: String) {
-        val retry = taskRetryHandlers[taskId] ?: return
+        val retry = taskRetryHandlers[taskId]?.action ?: return
         dismissTask(taskId)
         retry()
     }
@@ -365,8 +411,36 @@ class TaskOrchestrator(
     }
 
     private fun replaceTasks(tasks: List<BackgroundTask>) {
-        _tasks.value = tasks
-        taskPersistence?.schedule(tasks.take(MAX_PERSISTED_TASKS))
+        // 内存中始终保留全部活跃任务，并封顶已结束终态任务数，防止多日运行后任务列表与失败重试闭包无界增长。
+        val boundedTasks: List<BackgroundTask>
+        val overflowedTerminalTasks = mutableListOf<BackgroundTask>()
+        var retainedTerminalCount = 0
+        if (tasks.size <= MAX_PERSISTED_TASKS) {
+            boundedTasks = tasks
+        } else {
+            boundedTasks = buildList(MAX_PERSISTED_TASKS) {
+                for (task in tasks) {
+                    if (task.status.isActive()) {
+                        add(task)
+                    } else if (retainedTerminalCount < MAX_PERSISTED_TASKS) {
+                        retainedTerminalCount += 1
+                        add(task)
+                    } else {
+                        overflowedTerminalTasks += task
+                    }
+                }
+            }
+        }
+        if (overflowedTerminalTasks.isNotEmpty()) {
+            overflowedTerminalTasks.forEach { evicted ->
+                taskRetryHandlers.remove(evicted.id)
+                taskJobs.remove(evicted.id)
+                taskPauseFlags.remove(evicted.id)
+            }
+            taskPersistence?.archive(overflowedTerminalTasks.map { evicted -> evicted.withArchivedStatus() })
+        }
+        _tasks.value = boundedTasks
+        taskPersistence?.schedule(boundedTasks.take(MAX_PERSISTED_TASKS))
     }
 
     /**

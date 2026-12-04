@@ -54,7 +54,8 @@ internal class JvmThumbnailService(
         const val MAX_THUMBNAIL_CACHE_ENTRIES = 256
         const val MAX_THUMBNAIL_CACHE_BYTES = 32L * 1024 * 1024
         const val MAX_VIEWER_CACHE_ENTRIES = 3
-        const val MAX_VIEWER_CACHE_BYTES = 48L * 1024 * 1024
+        /** 看图器大图池上限设为 72 MiB，确保单张 4096px（64 MiB）全尺寸原图可正常入池而不被立即拒收触发提前释放竞态。 */
+        const val MAX_VIEWER_CACHE_BYTES = 72L * 1024 * 1024
         const val MAX_FILE_SIZE_BYTES = 50L * 1024 * 1024
         const val MAX_ARCHIVE_IMAGE_BYTES = 20L * 1024 * 1024
         /** 缩略图与压缩包封面同时解码的最大并发数，防止快速滚动画廊时 64 个 IO 线程并发撑爆堆与原生内存。 */
@@ -93,6 +94,11 @@ internal class JvmThumbnailService(
 
     override fun clearCache() {
         thumbnailCache.clear()
+        viewerCache.clear()
+        ManagedBitmapRegistry.flushPendingCloses()
+    }
+
+    override fun clearViewerCache() {
         viewerCache.clear()
         ManagedBitmapRegistry.flushPendingCloses()
     }

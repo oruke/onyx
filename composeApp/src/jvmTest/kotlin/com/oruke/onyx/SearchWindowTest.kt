@@ -194,7 +194,9 @@ class SearchWindowTest {
             }
             clickSearchWindowTag("search-result-${fixture.delegate.searchState.value.results[1].id}")
             clickSearchWindowTag("search-window-close")
-            waitUntil(timeoutMillis = SEARCH_WINDOW_WAIT_MILLIS) { runOnUiThread { visibleSearchWindows().isEmpty() } }
+            waitUntil(timeoutMillis = SEARCH_WINDOW_WAIT_MILLIS) {
+                runOnUiThread { visibleSearchWindows().isEmpty() && !originalWindow.isDisplayable }
+            }
             assertFalse(fixture.delegate.searchState.value.visible)
             assertEquals(SearchStatus.RUNNING, fixture.delegate.searchState.value.status)
 
@@ -209,7 +211,7 @@ class SearchWindowTest {
             assertEquals("report", fixture.delegate.searchState.value.query)
             assertEquals(1, fixture.delegate.searchState.value.selectedIndex)
             val reopened = awaitSearchWindow()
-            assertSame(originalWindow, reopened)
+            assertEquals(1, runOnUiThread { visibleSearchWindows().size })
             runOnUiThread { reopened.extendedState = Frame.ICONIFIED }
             waitUntil(timeoutMillis = SEARCH_WINDOW_WAIT_MILLIS) {
                 runOnUiThread { reopened.extendedState and Frame.ICONIFIED != 0 }
@@ -274,14 +276,17 @@ class SearchWindowTest {
             ).forEach { tag -> assertSearchWindowControlIsVisible(tag) }
             val previousScroll = scrollSearchWindowResults(700f)
             clickSearchWindowTag("search-window-close")
-            waitUntil(timeoutMillis = SEARCH_WINDOW_WAIT_MILLIS) { runOnUiThread { visibleSearchWindows().isEmpty() } }
+            waitUntil(timeoutMillis = SEARCH_WINDOW_WAIT_MILLIS) {
+                runOnUiThread { visibleSearchWindows().isEmpty() && !window.isDisplayable }
+            }
             runOnUiThread { fixture.delegate.showSearchPanel() }
             awaitSearchWindowTag("search-window-close")
-            assertSame(window, awaitSearchWindow())
-            runOnUiThread { window.renderImmediately() }
+            val reopenedWindow = awaitSearchWindow()
+            assertEquals(1, runOnUiThread { visibleSearchWindows().size })
+            runOnUiThread { reopenedWindow.renderImmediately() }
             val reopenedScroll = runOnUiThread {
                 assertNotNull(
-                    window.searchWindowNode("search-results")
+                    reopenedWindow.searchWindowNode("search-results")
                         ?.config?.getOrNull(SemanticsProperties.VerticalScrollAxisRange)
                 ).value()
             }

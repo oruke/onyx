@@ -671,6 +671,7 @@ private fun ContextMenuLeadingIcon(
             ?.let { value -> SystemMenuIconBitmapLoader.load(value) }
     }
     val resolvedBitmap = bitmap
+    RetainManagedBitmap(resolvedBitmap)
     if (resolvedBitmap != null) {
         Image(
             bitmap = resolvedBitmap,

@@ -67,14 +67,23 @@ class FileWatcher {
     ): Flow<FileWatchEvent> {
         return callbackFlow {
             val watchService = FileSystems.getDefault().newWatchService()
+            var registered = false
             try {
-                directory.register(watchService, StandardWatchEventKinds.ENTRY_CREATE,
-                    StandardWatchEventKinds.ENTRY_MODIFY, StandardWatchEventKinds.ENTRY_DELETE)
-            } catch (failure: java.io.IOException) {
-                watchService.close()
-                throw failure
+                directory.register(
+                    watchService,
+                    StandardWatchEventKinds.ENTRY_CREATE,
+                    StandardWatchEventKinds.ENTRY_MODIFY,
+                    StandardWatchEventKinds.ENTRY_DELETE,
+                )
+                onRegistered()
+                registered = true
+            } finally {
+                // 任意异常（含 SecurityException / UnsupportedOperationException / CancellationException）
+                // 都必须立即关闭 WatchService，防止泄漏 IOCP/inotify 句柄与 Windows Poller 线程。
+                if (!registered) {
+                    runCatching(watchService::close)
+                }
             }
-            onRegistered()
             val watchJob = launch(Dispatchers.IO) {
                 var watchKeyValid = true
                 while (isActive && watchKeyValid) {

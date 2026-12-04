@@ -51,7 +51,7 @@ internal class WindowsShellQuickAccessSource : SystemQuickAccessSource {
     }
 
     /**
-     * 释放 Factory 持有的全部 COM 代理，并记录清理异常。
+     * 释放 Factory 持有的全部 COM 代理并终止底层独立 COM 线程与线程池，避免每次枚举永久泄漏 OS 线程与 STA 公寓。
      *
      * @param factory 本次枚举创建的 COM 工厂。
      */
@@ -59,7 +59,16 @@ internal class WindowsShellQuickAccessSource : SystemQuickAccessSource {
         runCatching(factory::disposeAll).onFailure { failure ->
             OnyxLogger.warn(
                 tag = QUICK_ACCESS_LOG_TAG,
-                message = "Windows Shell 快速访问 COM 资源释放失败",
+                message = "Windows Shell 快速访问 COM 代理释放失败",
+                throwable = failure,
+            )
+        }
+        runCatching {
+            factory.comThread.terminate(COM_THREAD_TERMINATE_TIMEOUT_MS)
+        }.onFailure { failure ->
+            OnyxLogger.warn(
+                tag = QUICK_ACCESS_LOG_TAG,
+                message = "Windows Shell 快速访问 COM 线程终止失败",
                 throwable = failure,
             )
         }
@@ -147,3 +156,6 @@ internal interface WindowsShellFolderItem {
 
 /** Windows 10/11 Home 与快速访问共用的 Shell 命名空间。 */
 private const val WINDOWS_QUICK_ACCESS_NAMESPACE = "shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}"
+
+/** 终止 JNA `ComThread` 执行器等待 `CoUninitialize` 完成的最大毫秒数。 */
+private const val COM_THREAD_TERMINATE_TIMEOUT_MS = 2_000L

@@ -42,6 +42,7 @@ internal fun DefaultPaneComponent.closeTab(tabId: String) {
     val update = tabs().withClosedTab(mutableState.value.activeTabId, tabId) ?: return
     navigationController.forget(tabId)
     tabExpansions.remove(tabId)
+    pendingFocusEntryName.remove(tabId)
     restoreExpansions(tabExpansions[update.activeTab.id].orEmpty())
     applyTabStackUpdate(update)
     loadTab(update.activeTab.id, update.activeTab.location)
@@ -64,6 +65,7 @@ internal fun DefaultPaneComponent.closeOtherTabs(tabId: String) {
         .forEach { removedId ->
             navigationController.forget(removedId)
             tabExpansions.remove(removedId)
+            pendingFocusEntryName.remove(removedId)
         }
     restoreExpansions(tabExpansions[update.activeTab.id].orEmpty())
     applyTabStackUpdate(update)
@@ -89,6 +91,7 @@ internal fun DefaultPaneComponent.closeTabsToRight(tabId: String) {
         .forEach { removedId ->
             navigationController.forget(removedId)
             tabExpansions.remove(removedId)
+            pendingFocusEntryName.remove(removedId)
         }
     restoreExpansions(tabExpansions[update.activeTab.id].orEmpty())
     applyTabStackUpdate(update)
@@ -143,6 +146,7 @@ internal fun DefaultPaneComponent.detachPaneTab(tabId: String): PaneTabTransfer?
     ))
     navigationController.forget(tabId)
     tabExpansions.remove(tabId)
+    pendingFocusEntryName.remove(tabId)
     restoreExpansions(tabExpansions[update.activeTab.id].orEmpty())
     applyTabStackUpdate(update)
     loadTab(update.activeTab.id, update.activeTab.location)

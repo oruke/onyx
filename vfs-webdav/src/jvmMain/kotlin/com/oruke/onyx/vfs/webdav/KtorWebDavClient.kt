@@ -21,6 +21,7 @@ import io.ktor.client.plugins.pluginOrNull
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.header
+import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
@@ -250,18 +251,20 @@ class KtorWebDavClient(
             sizeBytes = entry.sizeBytes,
             chunks = flow {
                 runWebDavRequest(entry.location) {
-                    val response = httpClient.request(entry.location.toHttpWebDavUrl()) {
+                    // 使用 prepareRequest + execute 保持真实网络流式读取，避免 Ktor 无回调 request() 将整份响应体全量缓冲进 JVM 堆。
+                    httpClient.prepareRequest(entry.location.toHttpWebDavUrl()) {
                         method = HttpMethod.Get
                         applyAuth(authContext, entry.location)
-                    }
-                    response.requireSuccess(entry.location, authContext, acceptedStatuses = DownloadSuccessStatuses)
-                    val channel = response.bodyAsChannel()
-                    val buffer = ByteArray(CONTENT_BUFFER_SIZE)
-                    while (true) {
-                        val read = channel.readAvailable(buffer, 0, buffer.size)
-                        if (read < 0) break
-                        if (read > 0) {
-                            emit(buffer.copyOf(read))
+                    }.execute { response ->
+                        response.requireSuccess(entry.location, authContext, acceptedStatuses = DownloadSuccessStatuses)
+                        val channel = response.bodyAsChannel()
+                        val buffer = ByteArray(CONTENT_BUFFER_SIZE)
+                        while (true) {
+                            val read = channel.readAvailable(buffer, 0, buffer.size)
+                            if (read < 0) break
+                            if (read > 0) {
+                                emit(buffer.copyOf(read))
+                            }
                         }
                     }
                 }

@@ -94,9 +94,20 @@ internal class RootSearchDelegate(
         showSearchPanel()
     }
 
-    /** 隐藏当前搜索；完整窗口继续后台工作，快速打开取消自身的搜索任务。 */
+    /** 隐藏当前搜索；完整窗口继续后台工作，快速打开取消搜索并立即释放临时结果集合。 */
     fun closeSearchPanel() {
-        if (mode == SearchPanelMode.QUICK_OPEN) cancelSearch()
+        if (mode == SearchPanelMode.QUICK_OPEN) {
+            cancelSearch()
+            mutableSearchState.update { current ->
+                current.copy(
+                    visible = false,
+                    results = emptyList(),
+                    selectedIndex = 0,
+                    lastNavigationFeedback = null,
+                )
+            }
+            return
+        }
         mutableSearchState.update { current ->
             current.copy(visible = false, lastNavigationFeedback = null)
         }

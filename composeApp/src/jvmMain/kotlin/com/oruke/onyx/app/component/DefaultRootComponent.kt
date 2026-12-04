@@ -46,6 +46,7 @@ import com.oruke.onyx.vfs.api.OpenWithApp
 import com.oruke.onyx.vfs.api.SystemMenuAction
 import com.oruke.onyx.vfs.api.VfsConnectionTestRequest
 import com.oruke.onyx.vfs.api.VfsConnectionTestResult
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -205,9 +206,13 @@ internal class DefaultRootComponent(
     /** 设置与会话持久化管理器。 */
     internal val sessionManager = dependencies.delegates.sessionManager
 
+    /** 当前根组件向应用级任务编排器注册重试处理器时的归属标识，销毁时批量注销以防泄漏整棵窗口对象图。 */
+    private val taskRetryOwnerId: String = UUID.randomUUID().toString()
+
     /** 与组件生命周期绑定的主线程协程作用域。 */
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { value ->
         lifecycle.doOnDestroy {
+            taskOrchestrator.unregisterRetryHandlersForOwner(taskRetryOwnerId)
             audioPreviewPlayer.dispose()
             flushPersistedStateOnDestroy()
             value.cancel()
@@ -295,6 +300,7 @@ internal class DefaultRootComponent(
             ).onFailure(::showActivePaneOperationFailure)
         },
         onHistoryInvalidated = { fileOperationHistoryDelegate.clear() },
+        retryOwnerId = taskRetryOwnerId,
     )
 
     /** 压缩包动作委托。 */

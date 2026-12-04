@@ -140,6 +140,7 @@ internal class JvmWindowsShellComMenuBridge {
                     write()
                 }
                 val invokeResult = session.contextMenu.invokeCommand(invokeInfo)
+                java.lang.ref.Reference.reachabilityFence(directoryMemory)
                 check(invokeResult.succeeded()) {
                     "IContextMenu.InvokeCommand failed: ${invokeResult.toInt()}"
                 }
@@ -253,12 +254,13 @@ internal class JvmWindowsShellComMenuBridge {
             messageHandler = contextMenu.queryMessageHandler()
             return block(WindowsShellMenuSession(contextMenu, messageHandler))
         } finally {
-            messageHandler?.Release()
-            contextMenu?.Release()
-            parentFolders.forEach { folder -> folder.Release() }
-            fullPidls.forEach { pidl -> Ole32.INSTANCE.CoTaskMemFree(pidl) }
+            // 逐项隔离第三方 Shell 扩展在 Release() 时可能抛出的异常，确保所有 COM 对象、PIDL 与 COM 公寓均被释放。
+            messageHandler?.let { handler -> runCatching { handler.Release() } }
+            contextMenu?.let { menu -> runCatching { menu.Release() } }
+            parentFolders.forEach { folder -> runCatching { folder.Release() } }
+            fullPidls.forEach { pidl -> runCatching { Ole32.INSTANCE.CoTaskMemFree(pidl) } }
             if (comInitialized) {
-                Ole32.INSTANCE.CoUninitialize()
+                runCatching { Ole32.INSTANCE.CoUninitialize() }
             }
         }
     }

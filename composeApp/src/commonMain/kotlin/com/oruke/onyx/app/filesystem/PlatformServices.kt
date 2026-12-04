@@ -291,6 +291,11 @@ internal interface ThumbnailService {
     fun clearCache()
 
     /**
+     * 仅清空独立图片查看器使用的高分辨率大图内存缓存，在关闭看图器时即时释放堆外位图。
+     */
+    fun clearViewerCache() = Unit
+
+    /**
      * 读取本地磁盘缩略图缓存的当前总占用字节数。
      *
      * @return 缓存目录总字节数；未启用磁盘缓存时返回 `0L`。

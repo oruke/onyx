@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import com.oruke.onyx.app.OnyxLogger
+import com.oruke.onyx.app.cache.OnyxStartupPreloader
 import com.oruke.onyx.app.component.delegate.ClipboardManager
 import com.oruke.onyx.app.component.delegate.SessionManager
 import com.oruke.onyx.app.component.delegate.TaskOrchestrator
@@ -109,10 +110,12 @@ internal class RootApplicationRuntime(
     ) {
         thumbnailService.clearCache()
         mediaPreviewService.clearCache()
-        ManagedBitmapRegistry.flushPendingCloses()
         sharedDirectoryStore?.trimInactiveCaches()
+        OnyxStartupPreloader.clearUnusedPreloads()
         SystemFileIconLoader.trimInstanceCache()
         SystemMenuIconBitmapLoader.clearCache()
+        // 必须在清空全部位图缓存之后刷清延迟关闭队列，确保图标与缩略图原生 Skia 像素一次释放完毕。
+        ManagedBitmapRegistry.flushPendingCloses()
         OnyxLogger.info("Startup", "应用进入后台热驻留，已暂停后台轮询并释放可重建位图与历史目录缓存")
     }
 

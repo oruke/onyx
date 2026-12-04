@@ -3,6 +3,7 @@ package com.oruke.onyx.ui
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.oruke.onyx.app.filesystem.ByteBoundedBitmapLruCache
+import com.oruke.onyx.app.filesystem.ManagedBitmapRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.awt.Component
@@ -20,13 +21,14 @@ import javax.swing.filechooser.FileSystemView
  * UI 层只消费抽象后的字符串，不接触平台菜单对象；本加载器负责把可解析路径转成 Compose 位图并缓存。
  */
 internal object SystemMenuIconBitmapLoader {
-    /** 已成功解析的图标位图有界 LRU 缓存，限制条数与总像素字节数避免长期常驻无限堆积。 */
+    /** 已成功解析的图标位图有界 LRU 缓存，淘汰与清场时通过引用计数显式释放原生 Skia 位图。 */
     private val bitmapCache = ByteBoundedBitmapLruCache(
         maxEntries = MAX_MENU_ICON_CACHE_ENTRIES,
         maxBytes = MAX_MENU_ICON_CACHE_BYTES,
+        onEvict = ManagedBitmapRegistry::release,
     )
 
-    /** 清空菜单图标位图缓存，供窗口隐藏入系统托盘时主动释放内存。 */
+    /** 清空菜单图标位图缓存，供窗口隐藏入系统托盘时主动释放原生位图内存。 */
     fun clearCache() {
         bitmapCache.clear()
     }
@@ -44,6 +46,7 @@ internal object SystemMenuIconBitmapLoader {
             SystemFileIconLoader.extractIndexedOrFileIcon(spec.filePath, spec.iconIndex, large = true)
                 ?: loadSystemIcon(spec.filePath)
             )?.also { bitmap ->
+            ManagedBitmapRegistry.register(bitmap)
             bitmapCache.put(cacheKey, bitmap)
         }
     }

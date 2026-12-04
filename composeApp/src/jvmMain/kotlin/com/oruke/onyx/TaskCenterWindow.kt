@@ -44,6 +44,7 @@ import com.oruke.onyx.ui.theme.rememberOnyxWindowIconPainter
 import java.awt.Dimension
 import java.awt.KeyboardFocusManager
 import java.awt.Window
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import onyx.composeapp.generated.resources.Res
@@ -74,12 +75,21 @@ internal const val TASK_WINDOW_AUTO_CLOSE_DELAY_MILLIS = 2_400L
  * @param autoCloseDelayMillis 自动打开的任务窗口在全部成功完成后的停留毫秒数。
  * @return 无返回值。
  */
-/** 非快照容器：跟踪任务窗口可见性切换与自动弹出前焦点窗口，避免组合期直接写 MutableState 触发多余重组。 */
+/**
+ * 非快照容器：跟踪任务窗口可见性切换、已处理激活序号与自动弹出前焦点窗口，
+ * 避免组合期直接写 MutableState 触发多余重组，并使用弱引用防止钉死已卸载的宿主窗口。
+ */
 private class TaskCenterWindowFocusTracker(
-    var hasOpenedOnce: Boolean = false,
+    /** 上一次组合时窗口是否可见。 */
     var wasVisible: Boolean = false,
+    /** 最近一次已捕获的自动弹出请求序号。 */
     var lastCapturedAutoRevealRequest: Long = 0L,
-    var previousFocusedWindow: Window? = null,
+    /** 已消费的手动激活请求序号，跨窗口卸载/重建保持去重，防止自动弹出误抢焦点。 */
+    var handledActivationRequest: Long = 0L,
+    /** 已消费的自动弹出请求序号。 */
+    var handledAutoRevealRequest: Long = 0L,
+    /** 自动弹出前的焦点窗口弱引用；隐藏后立即清零以避免滞留已销毁的 ComposeWindow。 */
+    var previousFocusedWindow: WeakReference<Window>? = null,
 )
 
 @Composable
@@ -100,26 +110,26 @@ internal fun TaskCenterWindow(
         val becameVisible = !focusTracker.wasVisible
         val newAutoReveal = state.openedAutomatically &&
             autoRevealRequest != focusTracker.lastCapturedAutoRevealRequest
-        if (!focusTracker.hasOpenedOnce || becameVisible || newAutoReveal) {
-            focusTracker.hasOpenedOnce = true
+        if (becameVisible || newAutoReveal) {
             if (state.openedAutomatically) {
                 capturePreviousFocusedWindow(true)?.let { captured ->
-                    focusTracker.previousFocusedWindow = captured
+                    focusTracker.previousFocusedWindow = WeakReference(captured)
                 }
                 focusTracker.lastCapturedAutoRevealRequest = autoRevealRequest
             } else if (becameVisible) {
                 focusTracker.previousFocusedWindow = null
             }
         }
+    } else if (focusTracker.wasVisible || focusTracker.previousFocusedWindow != null) {
+        focusTracker.previousFocusedWindow = null
     }
     focusTracker.wasVisible = state.visible
     LaunchedEffect(state.filter) { listState.scrollToItem(0) }
-    if (!focusTracker.hasOpenedOnce) return
+    // 关闭或隐藏时彻底卸载原生 DecoratedWindow，释放 Skiko Direct3D12 上下文与 GPU 内存，
+    // 外层保留 listState 与 windowState 以在重新打开时维持尺寸与滚动位置。
+    if (!state.visible) return
 
     var pointerHovered by remember { mutableStateOf(false) }
-    LaunchedEffect(state.visible) {
-        if (!state.visible) pointerHovered = false
-    }
 
     val tasks by taskCenter.tasks.collectAsState()
     val shouldAutoClose = shouldAutoCloseTaskCenter(state, tasks, preferences.autoCloseTaskCenterWhenFinished)
@@ -136,7 +146,7 @@ internal fun TaskCenterWindow(
         OnyxLocaleEnvironment(resourceLocale) {
             DecoratedWindow(
                 onCloseRequest = { taskCenter.dispatch(TaskCenterIntent.Close) },
-                visible = state.visible,
+                visible = true,
                 title = stringResource(Res.string.label_task_center),
                 icon = rememberOnyxWindowIconPainter(),
                 state = windowState,
@@ -156,7 +166,7 @@ internal fun TaskCenterWindow(
                     state = state,
                     autoRevealRequest = autoRevealRequest,
                     uiScale = preferences.uiScale,
-                    previousFocusedWindow = focusTracker.previousFocusedWindow,
+                    focusTracker = focusTracker,
                 )
                 TitleBar { _ ->
                     TitleBarBrandTitle(
@@ -164,20 +174,18 @@ internal fun TaskCenterWindow(
                         startPadding = 12.dp,
                     )
                 }
-                if (state.visible) {
-                    OnyxWindowTheme(preferences) {
-                        OnyxTooltipHost {
-                            TaskCenterContent(
-                                state = state,
-                                tasks = tasks,
-                                listState = listState,
-                                dispatch = taskCenter::dispatch,
-                                autoCloseWhenFinished = preferences.autoCloseTaskCenterWhenFinished,
-                                autoClosingSoon = shouldAutoClose,
-                                autoClosePausedByHover = pointerHovered,
-                                modifier = Modifier.trackTaskWindowHover { pointerHovered = it },
-                            )
-                        }
+                OnyxWindowTheme(preferences) {
+                    OnyxTooltipHost {
+                        TaskCenterContent(
+                            state = state,
+                            tasks = tasks,
+                            listState = listState,
+                            dispatch = taskCenter::dispatch,
+                            autoCloseWhenFinished = preferences.autoCloseTaskCenterWhenFinished,
+                            autoClosingSoon = shouldAutoClose,
+                            autoClosePausedByHover = pointerHovered,
+                            modifier = Modifier.trackTaskWindowHover { pointerHovered = it },
+                        )
                     }
                 }
             }
@@ -236,34 +244,29 @@ private fun BindNativeTaskWindowActivation(
     state: TaskCenterState,
     autoRevealRequest: Long,
     uiScale: Int,
-    previousFocusedWindow: Window?,
+    focusTracker: TaskCenterWindowFocusTracker,
 ) {
-    var handledActivationRequest by remember { mutableStateOf(0L) }
-    var handledAutoRevealRequest by remember { mutableStateOf(0L) }
     SideEffect {
         window.name = "onyx-task-center"
-        if (!state.visible) {
-            window.isAutoRequestFocus = false
-        }
         val scale = uiScale / UI_SCALE_BASE
         window.minimumSize = Dimension(
             (TASK_WINDOW_MIN_WIDTH * scale).toInt(),
             (TASK_WINDOW_MIN_HEIGHT * scale).toInt(),
         )
     }
-    LaunchedEffect(state.activationRequest, state.visible) {
-        if (state.visible && state.activationRequest != handledActivationRequest) {
-            handledActivationRequest = state.activationRequest
+    LaunchedEffect(window, state.activationRequest, state.visible) {
+        if (state.visible && state.activationRequest != focusTracker.handledActivationRequest) {
+            focusTracker.handledActivationRequest = state.activationRequest
             window.activateFromUserRequest(windowState)
         }
     }
-    LaunchedEffect(autoRevealRequest, state.visible) {
-        if (state.visible && autoRevealRequest != handledAutoRevealRequest) {
-            handledAutoRevealRequest = autoRevealRequest
+    LaunchedEffect(window, autoRevealRequest, state.visible) {
+        if (state.visible && autoRevealRequest != focusTracker.handledAutoRevealRequest) {
+            focusTracker.handledAutoRevealRequest = autoRevealRequest
             if (state.openedAutomatically) {
                 val ownerFocus = KeyboardFocusManager.getCurrentKeyboardFocusManager().focusedWindow
                     ?.takeIf { candidate -> candidate !== window }
-                    ?: previousFocusedWindow
+                    ?: focusTracker.previousFocusedWindow?.get()?.takeIf { candidate -> candidate.isDisplayable }
                 window.revealFromBackgroundTask(windowState, ownerFocus)
             }
         }

@@ -90,6 +90,9 @@ internal class CopiedFilesHistoryRecord private constructor(
         createdDirectories.mapNotNullTo(this) { dir -> dir.parentLocation }
     }
 
+    /** 返回本次复制快照关联的条目规模估算，供操作历史栈实施跨批次总条目数封顶。 */
+    internal fun itemCount(): Int = sources.size.coerceAtLeast(targets.size).coerceAtLeast(1)
+
     /** 核对全部副本未改变后删除副本，并清理本次新建且已为空的中间目录。 */
     suspend fun undo() {
         val currentTargets = locateEntries(targets.map { it.entry })

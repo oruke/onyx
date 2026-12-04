@@ -225,6 +225,9 @@ internal class MacOsTrashStorageService(
     ) {
         val key = trashedPath.normalize().toAbsolutePath().pathString
         sessionOriginalLocations[key] = RecordedMacTrashOrigin(originalLocation, deletedAtEpochMillis)
+        if (sessionOriginalLocations.size > MAX_MAC_TRASH_SESSION_ENTRIES) {
+            pruneOverflowSessionEntries()
+        }
     }
 
     /**
@@ -238,10 +241,17 @@ internal class MacOsTrashStorageService(
 
     override fun listEntries(): List<TrashStorageEntry> {
         val trashDir = trashDirectoryProvider().normalize().toAbsolutePath()
-        if (!Files.isDirectory(trashDir, LinkOption.NOFOLLOW_LINKS)) return emptyList()
+        if (!Files.isDirectory(trashDir, LinkOption.NOFOLLOW_LINKS)) {
+            sessionOriginalLocations.clear()
+            return emptyList()
+        }
         val children = runCatching {
             Files.list(trashDir).use { stream -> stream.toList() }
         }.getOrDefault(emptyList())
+
+        // 同步剪枝已被外部 Finder 清空或移出的废纸篓会话映射，避免长期运行无限累积。
+        val activeKeys = children.mapTo(hashSetOf()) { path -> path.normalize().toAbsolutePath().pathString }
+        sessionOriginalLocations.keys.retainAll(activeKeys)
 
         return children.mapNotNull { contentPath ->
             val fileName = contentPath.fileName?.toString() ?: return@mapNotNull null
@@ -276,6 +286,16 @@ internal class MacOsTrashStorageService(
         )
     }
 
+    /** 超出上限时按最早删除时间淘汰最旧的废纸篓会话原路径记录，防止仅删不列表的场景无限膨胀。 */
+    private fun pruneOverflowSessionEntries() {
+        val overflow = sessionOriginalLocations.size - MAX_MAC_TRASH_SESSION_ENTRIES
+        if (overflow <= 0) return
+        sessionOriginalLocations.entries
+            .sortedBy { entry -> entry.value.deletedAtEpochMillis }
+            .take(overflow)
+            .forEach { entry -> sessionOriginalLocations.remove(entry.key, entry.value) }
+    }
+
     private data class RecordedMacTrashOrigin(
         val originalLocation: String,
         val deletedAtEpochMillis: Long,
@@ -283,5 +303,7 @@ internal class MacOsTrashStorageService(
 
     private companion object {
         val IGNORED_SYSTEM_FILES = setOf(".DS_Store", ".localized")
+        /** macOS 废纸篓会话原路径映射保留上限。 */
+        const val MAX_MAC_TRASH_SESSION_ENTRIES = 2048
     }
 }
