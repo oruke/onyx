@@ -47,7 +47,6 @@ import onyx.composeapp.generated.resources.action_image_viewer_next
 import onyx.composeapp.generated.resources.action_image_viewer_previous
 import onyx.composeapp.generated.resources.action_image_viewer_rotate_ccw
 import onyx.composeapp.generated.resources.action_image_viewer_rotate_cw
-import onyx.composeapp.generated.resources.action_image_viewer_toggle_fullscreen
 import onyx.composeapp.generated.resources.action_image_viewer_zoom_in
 import onyx.composeapp.generated.resources.action_image_viewer_zoom_out
 import onyx.composeapp.generated.resources.label_image_viewer_close
@@ -65,8 +64,6 @@ internal data class ImageViewerToolbarState(
     val fitActive: Boolean,
     /** 原始大小 1:1 按钮是否处于激活态。 */
     val actualActive: Boolean,
-    /** 当前查看器窗口是否处于全屏模式。 */
-    val isFullscreen: Boolean = false,
     /** 是否在工具栏最右侧显示独立关闭按钮；宿主已有窗口标题栏时应关闭，避免出现重复关闭按钮。 */
     val showCloseButton: Boolean = true,
 )
@@ -91,8 +88,6 @@ internal data class ImageViewerToolbarActions(
     val onRotateCcw: () -> Unit,
     /** 顺时针旋转 90 度。 */
     val onRotateCw: () -> Unit,
-    /** 切换全屏与窗口化模式。 */
-    val onToggleFullscreen: () -> Unit = {},
     /** 关闭当前图片查看器。 */
     val onClose: () -> Unit,
 )
@@ -101,8 +96,8 @@ internal data class ImageViewerToolbarActions(
  * 渲染图片查看器顶部操作栏。
  *
  * 采用紧凑矢量图标 + 悬停 Tooltip 分组布局：
- * 翻页（上一张 / 下一张）| 视图模式（适应窗口 / 原始大小 1:1）| 缩放步进（缩小 / 百分比 / 放大）| 旋转（左 / 右）| 全屏切换；
- * 仅在无系统窗口标题栏时于最右侧渲染关闭按钮，避免与标题栏原生关闭按钮重复。
+ * 翻页（上一张 / 下一张）| 视图模式（适应窗口 / 原始大小 1:1）| 缩放步进（缩小 / 百分比 / 放大）| 旋转（左 / 右）；
+ * 窗口最大化、居中浮动还原与关闭统一交由系统标题栏处理，仅在无系统窗口标题栏时于最右侧渲染关闭按钮。
  *
  * @param state 工具栏当前展示状态。
  * @param actions 工具栏各项交互回调集合。
@@ -134,13 +129,14 @@ internal fun BoxScope.ImageViewerToolbar(
             modifier = Modifier.testTag("image-viewer-next-button"),
         )
         ViewerToolbarDivider()
-        ViewerToolbarIconButton(
-            iconKey = AllIconsKeys.General.FitContent,
+        ViewerToolbarCustomIconButton(
             tooltip = stringResource(Res.string.action_image_viewer_fit_window),
             onClick = actions.onFitWindow,
             active = state.fitActive,
             modifier = Modifier.testTag("image-viewer-fit-button"),
-        )
+        ) { tint ->
+            ImageFitToWindowIcon(tint = tint, modifier = Modifier.size(16.dp))
+        }
         Spacer(Modifier.width(2.dp))
         ViewerToolbarIconButton(
             iconKey = AllIconsKeys.General.ActualZoom,
@@ -189,15 +185,6 @@ internal fun BoxScope.ImageViewerToolbar(
             modifier = Modifier.testTag("image-viewer-rotate-cw-button"),
         ) { tint ->
             ImageRotateIcon(clockwise = true, tint = tint, modifier = Modifier.size(16.dp))
-        }
-        ViewerToolbarDivider()
-        ViewerToolbarCustomIconButton(
-            tooltip = stringResource(Res.string.action_image_viewer_toggle_fullscreen),
-            onClick = actions.onToggleFullscreen,
-            active = state.isFullscreen,
-            modifier = Modifier.testTag("image-viewer-fullscreen-button"),
-        ) { tint ->
-            ImageFullscreenIcon(isFullscreen = state.isFullscreen, tint = tint, modifier = Modifier.size(16.dp))
         }
         if (state.showCloseButton) {
             Spacer(Modifier.weight(1f))
@@ -363,7 +350,7 @@ private fun ViewerToolbarCustomIconButton(
                     shape = RoundedCornerShape(5.dp),
                 )
                 .hoverable(interactionSource)
-                // 工具栏按钮不抢占查看器根画布焦点，避免点击或切换按钮显隐后 Esc / F11 / 方向键失效。
+                // 工具栏按钮不抢占查看器根画布焦点，避免点击或切换按钮显隐后 Esc / 方向键快捷键失效。
                 .focusProperties { canFocus = false }
                 .semantics { contentDescription = tooltip }
                 .clickable(

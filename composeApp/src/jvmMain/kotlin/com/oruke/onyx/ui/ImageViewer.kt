@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -168,9 +169,7 @@ internal fun resolveNextStepZoomScale(
  * @param readImageSize 读取原图物理分辨率的挂起函数。
  * @param loadViewerImage 加载查看器高清原图及结构化结果的挂起函数。
  * @param onOpenExternally 使用系统默认应用打开当前图片的回调。
- * @param isFullscreen 当前图片查看器窗口是否处于全屏模式。
  * @param showCloseButton 是否在顶部工具栏最右侧显示关闭按钮；宿主窗口已有系统标题栏时应传入 `false` 以避免出现双关闭按钮。
- * @param onToggleFullscreen 切换全屏与窗口化模式的回调。
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -186,9 +185,7 @@ internal fun ImageViewerContent(
     readImageSize: suspend (VFile) -> IntSize?,
     loadViewerImage: (suspend (VFile, Int) -> ImageLoadOutcome)? = null,
     onOpenExternally: (VFile) -> Unit = {},
-    isFullscreen: Boolean = false,
     showCloseButton: Boolean = true,
-    onToggleFullscreen: () -> Unit = {},
 ) {
     val currentFile = state.currentFile ?: return
 
@@ -200,12 +197,21 @@ internal fun ImageViewerContent(
         readImageSize = readImageSize,
         loadViewerImage = loadViewerImage,
     )
+    rememberImageViewerPrefetch(
+        allImages = state.allImages,
+        currentIndex = state.currentIndex,
+        isCurrentLoading = loadedImage.isLoading,
+        currentBitmap = loadedImage.bitmap,
+        loadViewerImage = loadViewerImage,
+    )
 
-    val zoomState = rememberZoomState()
+    // 在新图真正替换上屏的同一帧创建全新 ZoomState，避免切图前提前复位旧图或新图首帧残留旧缩放/旋转角。
+    val displayedKey = loadedImage.displayedLocation ?: currentFile.location
+    val zoomState = key(displayedKey) { rememberZoomState() }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var pointerHovered by remember { mutableStateOf(false) }
     val transformController = rememberImageViewerTransformController(
-        imageKey = currentFile.location,
+        imageKey = displayedKey,
         zoomState = zoomState,
         onSetZoom = onSetZoom,
         onSetFitMode = onSetFitMode,
@@ -245,7 +251,6 @@ internal fun ImageViewerContent(
         onZoomIn = transformController::zoomIn,
         onRotateCcw = { transformController.rotate(clockwise = false) },
         onRotateCw = { transformController.rotate(clockwise = true) },
-        onToggleFullscreen = onToggleFullscreen,
         onClose = onClose,
     )
 
@@ -264,6 +269,7 @@ internal fun ImageViewerContent(
             file = currentFile,
             outcome = loadedImage.loadOutcome,
             isLoading = loadedImage.isLoading,
+            showLoadingIndicator = loadedImage.showLoadingIndicator,
             zoomState = zoomState,
             onViewportSizeChanged = { viewportSize = it },
             onRetry = { retryToken += 1 },
@@ -278,7 +284,6 @@ internal fun ImageViewerContent(
                 displayZoomPercent = displayZoomPercent,
                 fitActive = fitActive,
                 actualActive = actualActive,
-                isFullscreen = isFullscreen,
                 showCloseButton = showCloseButton,
             ),
             actions = toolbarActions,
@@ -291,13 +296,26 @@ internal fun ImageViewerContent(
 }
 
 /**
- * 渲染查看器图片画布、加载状态与结构化错误恢复卡片。
+ * 渲染查看器图片画布、延迟加载提示与结构化错误恢复卡片。
+ *
+ * 切图期间只要已有成功位图就继续留在画布上，避免每翻一页先黑屏闪出 `…`；仅当加载耗时超过宽限延迟时，
+ * 在画面之上叠加半透明轻量指示胶囊。
+ *
+ * @param file 当前选中的目标图片文件。
+ * @param outcome 当前画布应展示的图片结果（切图期间可能仍是上一张成功位图）。
+ * @param isLoading 目标图片是否仍在后台解码。
+ * @param showLoadingIndicator 是否已超过延迟阈值需要叠加显示加载提示。
+ * @param zoomState 与当前展示图片同步的缩放状态。
+ * @param onViewportSizeChanged 画布视口尺寸变化回调。
+ * @param onRetry 点击错误卡片重试按钮回调。
+ * @param onOpenExternally 点击外部打开按钮回调。
  */
 @Composable
 private fun ImageViewerViewport(
     file: VFile,
     outcome: ImageLoadOutcome?,
     isLoading: Boolean,
+    showLoadingIndicator: Boolean,
     zoomState: ZoomState,
     onViewportSizeChanged: (IntSize) -> Unit,
     onRetry: () -> Unit,
@@ -311,20 +329,34 @@ private fun ImageViewerViewport(
         contentAlignment = Alignment.Center,
     ) {
         when {
-            isLoading -> Text("…", color = Color.White.copy(alpha = 0.6f), fontSize = 24.sp)
             outcome is ImageLoadOutcome.Loaded -> ZoomImage(
                 painter = remember(outcome.bitmap) { BitmapPainter(outcome.bitmap) },
                 contentDescription = file.name,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("image-viewer-canvas"),
                 zoomState = zoomState,
             )
 
-            else -> ImageViewerErrorCard(
+            !isLoading -> ImageViewerErrorCard(
                 file = file,
                 outcome = outcome,
                 onRetry = onRetry,
                 onOpenExternally = onOpenExternally,
             )
+        }
+        if (showLoadingIndicator) {
+            Box(
+                modifier = Modifier
+                    .testTag("image-viewer-loading-indicator")
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("…", color = Color.White.copy(alpha = 0.85f), fontSize = 18.sp)
+            }
         }
     }
 }

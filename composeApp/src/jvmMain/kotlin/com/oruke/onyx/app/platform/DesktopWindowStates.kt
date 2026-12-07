@@ -1,11 +1,14 @@
 package com.oruke.onyx.app.platform
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -17,7 +20,26 @@ import com.oruke.onyx.app.component.MIN_PERSISTED_WINDOW_HEIGHT
 import com.oruke.onyx.app.component.MIN_PERSISTED_WINDOW_WIDTH
 import com.oruke.onyx.app.component.RootWindowKind
 import com.oruke.onyx.core.model.OnyxSettings
+import java.awt.Frame
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.SwingUtilities
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** 首次显示最大化兜底轮询间隔（毫秒）。 */
+private const val INITIAL_MAXIMIZE_POLL_INTERVAL_MS = 16L
+
+/** 首次显示最大化兜底最大等待时长（毫秒）。 */
+private const val INITIAL_MAXIMIZE_WAIT_LIMIT_MS = 1_500L
+
+/** 等待窗口真正落入 `MAXIMIZED_BOTH` 状态的最大轮询次数（6 × 16ms ≈ 96ms）。 */
+private const val INITIAL_MAXIMIZE_SETTLE_POLLS = 6
+
+/** DWM 隐身首帧的硬性解除上限（毫秒），保证任意异常下窗口都不会滞留不可见。 */
+private const val INITIAL_UNCLOAK_SAFETY_LIMIT_MS = 350L
 
 /** 主窗口与图片查看器窗口的 Compose Desktop 状态集合。 */
 internal data class DesktopWindowStates(
@@ -67,9 +89,9 @@ internal fun rememberDesktopWindowStates(
     }
     val imageViewerWindowState = remember {
         WindowState(
-            placement = WindowPlacement.Fullscreen,
+            placement = WindowPlacement.Maximized,
             size = DpSize(settings.imageViewerWindowWidth.dp, settings.imageViewerWindowHeight.dp),
-            position = WindowPosition.PlatformDefault,
+            position = WindowPosition.Aligned(Alignment.Center),
         )
     }
 
@@ -146,12 +168,13 @@ internal fun SyncHiddenWindowState(
 }
 
 /**
- * 在图片查看器隐藏或刚关闭时同步持久化浮动宽高，并将摆放模式重置为全屏，确保每次重新打开均默认全屏。
+ * 在图片查看器隐藏或刚关闭时同步持久化浮动宽高、居中恢复位置，并将摆放模式重置为标准最大化，
+ * 确保每次重新打开均以标准最大化窗口呈现（不遮挡系统任务栏），且点击标题栏还原按钮时稳定居中展开。
  *
  * @param windowState 图片查看器窗口状态。
  * @param visible 图片查看器当前是否可见。
- * @param width 设置中的目标浮动宽度（dp），供用户退出全屏时恢复尺寸。
- * @param height 设置中的目标浮动高度（dp），供用户退出全屏时恢复尺寸。
+ * @param width 设置中的目标浮动宽度（dp），供用户从最大化还原时恢复尺寸。
+ * @param height 设置中的目标浮动高度（dp），供用户从最大化还原时恢复尺寸。
  */
 @Composable
 internal fun SyncHiddenImageViewerWindowState(
@@ -166,41 +189,107 @@ internal fun SyncHiddenImageViewerWindowState(
         if (windowState.size != targetSize) {
             windowState.size = targetSize
         }
-        if (windowState.placement != WindowPlacement.Fullscreen) {
-            windowState.placement = WindowPlacement.Fullscreen
+        val centeredPosition = WindowPosition.Aligned(Alignment.Center)
+        if (windowState.position != centeredPosition) {
+            windowState.position = centeredPosition
+        }
+        if (windowState.placement != WindowPlacement.Maximized) {
+            windowState.placement = WindowPlacement.Maximized
         }
     }
 }
 
 /**
- * 切换图片查看器全屏与窗口化摆放状态，并返回更新后的非全屏恢复目标。
+ * 修正 Compose Desktop 1.12.x 在 Windows 下首次显示窗口时，因 `setSizeSafely` 异步派发的 `COMPONENT_RESIZED`
+ * 将初始 `WindowPlacement.Maximized` 覆写回 `Floating` 的时序竞态；并可选启用 DWM 隐身首帧机制消除打开闪烁。
  *
- * Compose Desktop 在 Windows 下将 `WindowPlacement.Fullscreen` 直接切向 `WindowPlacement.Maximized` 时，
- * 原生 `ComposeWindow.placement` 不会重置内部 `isFullscreen` 标志；因此退出到最大化前需先将原生窗口切离全屏，
- * 确保 `F11` 与工具栏按钮在任何历史窗口状态下都能稳定退出全屏。
+ * 当 [cloakUntilReady] 为 `true` 时：
+ * 1. 先将原生 AWT/Swing 底色预设为纯黑，并在 `DISPLAYABILITY_CHANGED`（`ShowWindow` 上屏前）立即设置 `DWMWA_CLOAK`；
+ * 2. 在合成器隐身期间完成 `MAXIMIZED_BOTH` 最大化与 Skiko 首帧提交；
+ * 3. 首帧就绪后一次性解除 `DWMWA_CLOAK`，用户仅看到最终成型的最大化深色首帧，消除浮窗跳变与白底闪帧。
  *
- * @param window 图片查看器对应的原生 AWT 窗口；在无原生窗口的纯状态测试中可为 `null`。
- * @param windowState 当前图片查看器窗口状态。
- * @param placementBeforeFullscreen 进入全屏前记录的窗口化摆放模式（浮动或最大化）。
- * @return 更新后的非全屏恢复目标摆放模式。
+ * @param window 当前原生 Compose 桌面窗口实例。
+ * @param windowState 与当前窗口绑定的 Compose 窗口状态。
+ * @param shouldStartMaximized 本次窗口创建并显示时是否应默认以标准最大化呈现。
+ * @param cloakUntilReady 是否在窗口完成初始最大化与深色首帧绘制前通过 Windows DWM Cloak 屏蔽中间闪烁帧。
  */
-internal fun toggleImageViewerFullscreenPlacement(
-    window: ComposeWindow?,
+@Composable
+internal fun EnsureInitialMaximizedPlacement(
+    window: ComposeWindow,
     windowState: WindowState,
-    placementBeforeFullscreen: WindowPlacement,
-): WindowPlacement {
-    if (windowState.placement == WindowPlacement.Fullscreen) {
-        val target = placementBeforeFullscreen.takeUnless { it == WindowPlacement.Fullscreen }
-            ?: WindowPlacement.Floating
-        if (target == WindowPlacement.Maximized && window != null) {
-            window.placement = WindowPlacement.Floating
+    shouldStartMaximized: Boolean,
+    cloakUntilReady: Boolean = false,
+) {
+    // 仅捕获当前原生窗口实例创建瞬间的目标摆放态，避免用户后续手动最大化/还原导致状态变化时重复触发。
+    val startMaximized = remember(window) { shouldStartMaximized }
+    val cloakSession = remember(window) { if (cloakUntilReady) InitialWindowCloakSession(window) else null }
+    val maximizeApplied = remember(window) { AtomicBoolean(false) }
+
+    val applyMaximizedOnce = remember(window, windowState, maximizeApplied) {
+        {
+            if (window.isDisplayable && window.isShowing && maximizeApplied.compareAndSet(false, true)) {
+                if ((window.extendedState and Frame.MAXIMIZED_BOTH) == 0) {
+                    windowState.placement = WindowPlacement.Maximized
+                    window.extendedState = window.extendedState or Frame.MAXIMIZED_BOTH
+                }
+            }
         }
-        windowState.placement = target
-        return target
     }
-    val previous = windowState.placement
-    windowState.placement = WindowPlacement.Fullscreen
-    return previous
+
+    DisposableEffect(window) {
+        val cleanupCloak = cloakSession?.install()
+        val componentListener = if (startMaximized) {
+            object : ComponentAdapter() {
+                override fun componentShown(event: ComponentEvent?) {
+                    // 排在首轮 COMPONENT_RESIZED 之后立即应用最大化，避免刚设置的 Maximized 被异步事件冲回 Floating。
+                    SwingUtilities.invokeLater(applyMaximizedOnce)
+                }
+            }.also(window::addComponentListener)
+        } else {
+            null
+        }
+        onDispose {
+            componentListener?.let(window::removeComponentListener)
+            cleanupCloak?.invoke()
+        }
+    }
+
+    LaunchedEffect(window) {
+        if (!startMaximized && cloakSession == null) return@LaunchedEffect
+        val safetyUncloakJob = cloakSession?.let { session ->
+            launch {
+                delay(INITIAL_UNCLOAK_SAFETY_LIMIT_MS)
+                session.uncloakOnce()
+            }
+        }
+        try {
+            var waitedMs = 0L
+            while (!window.isShowing && waitedMs < INITIAL_MAXIMIZE_WAIT_LIMIT_MS) {
+                delay(INITIAL_MAXIMIZE_POLL_INTERVAL_MS)
+                waitedMs += INITIAL_MAXIMIZE_POLL_INTERVAL_MS
+            }
+            if (!window.isShowing) return@LaunchedEffect
+            withFrameNanos {}
+            if (startMaximized) {
+                applyMaximizedOnce()
+                var settleChecks = 0
+                while ((window.extendedState and Frame.MAXIMIZED_BOTH) == 0 &&
+                    settleChecks < INITIAL_MAXIMIZE_SETTLE_POLLS
+                ) {
+                    delay(INITIAL_MAXIMIZE_POLL_INTERVAL_MS)
+                    settleChecks += 1
+                }
+            }
+            if (cloakSession != null) {
+                // 等待最大化尺寸同步到 Skiko SwapChain 并完成深色首帧提交后再一次性显窗。
+                withFrameNanos {}
+                withFrameNanos {}
+            }
+        } finally {
+            safetyUncloakJob?.cancel()
+            cloakSession?.uncloakOnce()
+        }
+    }
 }
 
 /**

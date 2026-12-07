@@ -137,8 +137,6 @@ class Batch4UiAndVisualVerificationTest {
             val file2 = sampleEntry("img-2", "tokyo-night-neon.png", 2_120_880L)
             var currentIndex by mutableIntStateOf(0)
             var closedCount by mutableIntStateOf(0)
-            var fullscreenToggled by mutableIntStateOf(0)
-            var isFullscreen by mutableStateOf(true)
             var showCloseButton by mutableStateOf(true)
             var externalOpenedFile by mutableStateOf<VFile?>(null)
             var failFirstLoad by mutableStateOf(false)
@@ -177,12 +175,7 @@ class Batch4UiAndVisualVerificationTest {
                                     }
                                 },
                                 onOpenExternally = { externalOpenedFile = it },
-                                isFullscreen = isFullscreen,
                                 showCloseButton = showCloseButton,
-                                onToggleFullscreen = {
-                                    fullscreenToggled += 1
-                                    isFullscreen = !isFullscreen
-                                },
                             )
                         }
                     }
@@ -199,7 +192,11 @@ class Batch4UiAndVisualVerificationTest {
             onNodeWithTag("image-viewer-zoom-in-button").assertIsDisplayed()
             onNodeWithTag("image-viewer-rotate-ccw-button").assertIsDisplayed()
             onNodeWithTag("image-viewer-rotate-cw-button").assertIsDisplayed()
-            onNodeWithTag("image-viewer-fullscreen-button").assertIsDisplayed()
+            assertEquals(
+                0,
+                onAllNodesWithTag("image-viewer-fullscreen-button").fetchSemanticsNodes().size,
+                "工具栏不应再渲染会与标题栏最大化/还原按钮冲突的独占全屏按钮",
+            )
             onNodeWithTag("image-viewer-close-button").assertIsDisplayed()
 
             // 验证缩放百分比严格位于缩小(-)与放大(+)图标按钮之间
@@ -220,15 +217,11 @@ class Batch4UiAndVisualVerificationTest {
                 "01-image-viewer-upgraded-dark-100-after.png",
             )
 
-            // 验证图标按钮交互（旋转、切换全屏）与显式关闭按钮、F11 全屏快捷键
+            // 验证图标按钮交互（旋转）与显式关闭按钮
             onNodeWithTag("image-viewer-rotate-ccw-button").performClick()
             onNodeWithTag("image-viewer-rotate-cw-button").performClick()
             waitForIdle()
             assertEquals(listOf(false, true), rotateCalls)
-
-            onNodeWithTag("image-viewer-fullscreen-button").performClick()
-            waitForIdle()
-            assertEquals(1, fullscreenToggled)
 
             onNodeWithTag("image-viewer-close-button").performClick()
             waitForIdle()
@@ -242,10 +235,6 @@ class Batch4UiAndVisualVerificationTest {
                 onAllNodesWithTag("image-viewer-close-button").fetchSemanticsNodes().size,
                 "宿主已有窗口标题栏关闭按钮时不应重复渲染工具栏关闭按钮",
             )
-
-            onRoot().performKeyInput { pressKey(Key.F11) }
-            waitForIdle()
-            assertEquals(2, fullscreenToggled)
 
             // 切到下一张并模拟 TooLarge 失败 -> 验证结构化错误卡片、外部打开与重试恢复
             failFirstLoad = true

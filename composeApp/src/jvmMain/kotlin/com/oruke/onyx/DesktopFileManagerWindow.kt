@@ -5,14 +5,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
 import com.oruke.onyx.app.OnyxLogger
 import com.oruke.onyx.app.component.RootApplicationRuntime
@@ -26,12 +22,12 @@ import com.oruke.onyx.app.component.rememberRootComponent
 import com.oruke.onyx.app.filesystem.ManagedBitmapRegistry
 import com.oruke.onyx.app.platform.BindWindowsTaskbarIdentity
 import com.oruke.onyx.app.platform.DesktopFileManagerWindowRequest
+import com.oruke.onyx.app.platform.EnsureInitialMaximizedPlacement
 import com.oruke.onyx.app.platform.ExternalFileDragService
 import com.oruke.onyx.app.platform.OnyxStartupSplash
 import com.oruke.onyx.app.platform.StartupSplashStage
 import com.oruke.onyx.app.platform.activateFromUserRequest
 import com.oruke.onyx.app.platform.rememberDesktopWindowStates
-import com.oruke.onyx.app.platform.toggleImageViewerFullscreenPlacement
 import com.oruke.onyx.core.model.AppLocale
 import com.oruke.onyx.core.model.ImageViewerState
 import com.oruke.onyx.core.model.OnyxSettings
@@ -54,7 +50,6 @@ import onyx.composeapp.generated.resources.window_image_viewer_title
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.jewel.window.DecoratedWindow
 import org.jetbrains.jewel.window.TitleBar
-import org.jetbrains.jewel.window.newFullscreenControls
 import org.koin.compose.getKoin
 
 /** 文件管理器窗口允许缩放到的最小宽度，单位为物理像素。 */
@@ -149,6 +144,7 @@ internal fun DesktopFileManagerWindow(
                 },
             ) {
                 BindWindowsTaskbarIdentity(window)
+                EnsureInitialMaximizedPlacement(window, windowStates.main, visualSettings.mainWindowMaximized)
                 window.minimumSize = Dimension(FILE_MANAGER_WINDOW_MIN_WIDTH, FILE_MANAGER_WINDOW_MIN_HEIGHT)
                 DisposableEffect(window, request.id) {
                     OnyxLogger.info(
@@ -205,7 +201,8 @@ internal fun DesktopFileManagerWindow(
 /**
  * 渲染与主窗口共享沉浸式标题栏与主题管线的独立图片查看器窗口。
  *
- * 窗口默认以全屏模式打开；顶部已有 [TitleBar] 提供系统级窗口关闭按钮，因此内部工具栏不重复渲染第二个关闭按钮。
+ * 窗口默认以标准最大化模式打开（不遮挡系统任务栏），由顶部 [TitleBar] 原生窗口控制按钮负责最小化、
+ * 最大化/居中浮动还原与关闭，避免与独占全屏互相冲突，因此内部工具栏不重复渲染关闭或全屏按钮。
  *
  * @param imageViewerState 当前图片查看器业务状态。
  * @param rootComponent 宿主窗口根业务组件。
@@ -230,21 +227,20 @@ private fun ImageViewerWindow(
         state = windowState,
     ) {
         BindWindowsTaskbarIdentity(window)
+        EnsureInitialMaximizedPlacement(
+            window = window,
+            windowState = windowState,
+            shouldStartMaximized = true,
+            cloakUntilReady = true,
+        )
         window.minimumSize = Dimension(IMAGE_VIEWER_WINDOW_MIN_WIDTH, IMAGE_VIEWER_WINDOW_MIN_HEIGHT)
         DisposableEffect(window) {
             onDispose {
-                // 关闭全屏窗口时主动释放显卡设备全屏引用，避免宿主主窗口焦点还原延迟。
-                val device = window.graphicsConfiguration?.device
-                if (device?.fullScreenWindow === window) {
-                    device.fullScreenWindow = null
-                }
                 // 看图器卸载并释放最后一份 UI 位图引用后，立即刷清宽限队列释放原生 Skia 大图像素。
                 ManagedBitmapRegistry.flushPendingCloses()
             }
         }
-        TitleBar(
-            modifier = Modifier.newFullscreenControls(),
-        ) { _ ->
+        TitleBar { _ ->
             TitleBarBrandTitle(
                 title = viewerTitle,
                 startPadding = 12.dp,
@@ -253,15 +249,6 @@ private fun ImageViewerWindow(
         OnyxLocaleEnvironment(resourceLocale) {
             OnyxWindowTheme(visualSettings) {
                 OnyxTooltipHost {
-                    var placementBeforeFullscreen by remember {
-                        mutableStateOf(
-                            if (visualSettings.imageViewerWindowMaximized) {
-                                WindowPlacement.Maximized
-                            } else {
-                                WindowPlacement.Floating
-                            },
-                        )
-                    }
                     ImageViewerContent(
                         state = imageViewerState,
                         onClose = { rootComponent.dispatch(RootIntent.CloseImageViewer) },
@@ -274,15 +261,7 @@ private fun ImageViewerWindow(
                         readImageSize = rootComponent::readImageSize,
                         loadViewerImage = rootComponent::loadViewerImage,
                         onOpenExternally = { entry -> rootComponent.dispatch(RootIntent.OpenExternalFile(entry)) },
-                        isFullscreen = windowState.placement == WindowPlacement.Fullscreen,
                         showCloseButton = false,
-                        onToggleFullscreen = {
-                            placementBeforeFullscreen = toggleImageViewerFullscreenPlacement(
-                                window = window,
-                                windowState = windowState,
-                                placementBeforeFullscreen = placementBeforeFullscreen,
-                            )
-                        },
                     )
                 }
             }
