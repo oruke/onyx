@@ -17,6 +17,7 @@ import onyx.composeapp.generated.resources.Res
 import onyx.composeapp.generated.resources.action_command_palette
 import onyx.composeapp.generated.resources.action_copy
 import onyx.composeapp.generated.resources.action_cut
+import onyx.composeapp.generated.resources.action_delete_permanently
 import onyx.composeapp.generated.resources.action_delete_selected
 import onyx.composeapp.generated.resources.action_filter
 import onyx.composeapp.generated.resources.action_focus_address_bar
@@ -71,6 +72,7 @@ internal enum class OnyxCommand(val defaultShortcut: OnyxShortcut? = null) {
     NewFile(OnyxShortcut(OnyxShortcutKey.N, setOf(OnyxShortcutModifier.PRIMARY))),
     NewDirectory(OnyxShortcut(OnyxShortcutKey.N, setOf(OnyxShortcutModifier.PRIMARY, OnyxShortcutModifier.SHIFT))),
     DeleteSelection(OnyxShortcut(OnyxShortcutKey.DELETE)),
+    DeletePermanently(OnyxShortcut(OnyxShortcutKey.DELETE, setOf(OnyxShortcutModifier.SHIFT))),
     CopySelection(OnyxShortcut(OnyxShortcutKey.C, setOf(OnyxShortcutModifier.PRIMARY))),
     CutSelection(OnyxShortcut(OnyxShortcutKey.X, setOf(OnyxShortcutModifier.PRIMARY))),
     Paste(OnyxShortcut(OnyxShortcutKey.V, setOf(OnyxShortcutModifier.PRIMARY))),
@@ -110,6 +112,7 @@ internal fun OnyxCommand.toPaneCommand(): PaneCommand? {
         OnyxCommand.NewFile -> PaneCommand.NEW_FILE
         OnyxCommand.NewDirectory -> PaneCommand.NEW_DIRECTORY
         OnyxCommand.DeleteSelection -> PaneCommand.DELETE_SELECTION
+        OnyxCommand.DeletePermanently -> PaneCommand.DELETE_PERMANENTLY
         OnyxCommand.CopySelection -> PaneCommand.COPY_SELECTION
         OnyxCommand.CutSelection -> PaneCommand.CUT_SELECTION
         OnyxCommand.Paste -> PaneCommand.PASTE
@@ -144,6 +147,7 @@ internal fun PaneCommand.toOnyxCommand(): OnyxCommand? {
         PaneCommand.NEW_FILE -> OnyxCommand.NewFile
         PaneCommand.NEW_DIRECTORY -> OnyxCommand.NewDirectory
         PaneCommand.DELETE_SELECTION -> OnyxCommand.DeleteSelection
+        PaneCommand.DELETE_PERMANENTLY -> OnyxCommand.DeletePermanently
         PaneCommand.COPY_SELECTION -> OnyxCommand.CopySelection
         PaneCommand.CUT_SELECTION -> OnyxCommand.CutSelection
         PaneCommand.PASTE -> OnyxCommand.Paste
@@ -359,6 +363,11 @@ internal object OnyxCommandRegistry {
         OnyxCommandSpec(OnyxCommand.NewFile, Res.string.action_new_file, AllIconsKeys.FileTypes.Any_type),
         OnyxCommandSpec(OnyxCommand.NewDirectory, Res.string.action_new_directory, AllIconsKeys.Nodes.Folder),
         OnyxCommandSpec(OnyxCommand.DeleteSelection, Res.string.action_delete_selected, AllIconsKeys.General.Delete),
+        OnyxCommandSpec(
+            OnyxCommand.DeletePermanently,
+            Res.string.action_delete_permanently,
+            AllIconsKeys.General.Delete,
+        ),
         OnyxCommandSpec(OnyxCommand.CopySelection, Res.string.action_copy, AllIconsKeys.Actions.Copy),
         OnyxCommandSpec(OnyxCommand.CutSelection, Res.string.action_cut, AllIconsKeys.Actions.MenuCut),
         OnyxCommandSpec(OnyxCommand.Paste, Res.string.action_paste, AllIconsKeys.Actions.MenuPaste),

@@ -399,6 +399,7 @@ internal fun rememberPaneSurfaceRuntime(
             onUndo = model.actions.onUndo,
             onRedo = model.actions.onRedo,
             onDeleteSelection = model.actions.onDeleteSelection,
+            onDeletePermanently = model.actions.onDeletePermanently,
             onToggleFavoriteLocation = model.actions.onToggleFavoriteLocation,
             onOpenSettings = model.actions.onOpenSettings,
         ),

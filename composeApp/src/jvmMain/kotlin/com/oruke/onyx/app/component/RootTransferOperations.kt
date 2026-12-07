@@ -10,6 +10,7 @@ import com.oruke.onyx.core.model.LocalizedException
 import com.oruke.onyx.core.model.MessageKey
 import com.oruke.onyx.core.model.PaneId
 import com.oruke.onyx.core.model.VFile
+import com.oruke.onyx.core.model.VFileKind
 import com.oruke.onyx.core.model.isTrashLocation
 import com.oruke.onyx.vfs.api.TrashMoveRecord
 import com.oruke.onyx.vfs.archive.ArchiveService
@@ -58,28 +59,125 @@ internal fun DefaultRootComponent.requestTransferSelectedToDirectory(
     }
 }
 
-/** @param paneId 删除来源面板。 */
-internal fun DefaultRootComponent.requestDeleteSelectedInPane(paneId: PaneId) {
+/** 删除确认弹窗最多直接预览的条目数量。 */
+private const val DELETE_PREVIEW_MAX_ITEMS = 5
+
+/** 待删除条目集合的聚合摘要信息。 */
+internal data class DeleteSelectionSummary(
+    /** 用于弹窗展示的前若干条目标预览。 */
+    val previewEntries: List<DeletePreviewItem>,
+    /** 文件夹数量。 */
+    val directoryCount: Int,
+    /** 文件数量。 */
+    val fileCount: Int,
+    /** 已知文件总字节大小。 */
+    val knownTotalBytes: Long,
+)
+
+/**
+ * 汇总待删除条目集合的类型统计、已知文件总大小与前若干条预览信息。
+ *
+ * @param entries 待删除条目列表。
+ * @return 用于驱动删除确认弹窗展示的聚合摘要。
+ */
+internal fun summarizeDeleteEntries(entries: List<VFile>): DeleteSelectionSummary {
+    var directoryCount = 0
+    var fileCount = 0
+    var knownTotalBytes = 0L
+    entries.forEach { entry ->
+        if (entry.kind == VFileKind.DIRECTORY) {
+            directoryCount += 1
+        } else {
+            fileCount += 1
+            entry.sizeBytes?.takeIf { size -> size >= 0L }?.let { size ->
+                knownTotalBytes += size
+            }
+        }
+    }
+    val previewEntries = entries.take(DELETE_PREVIEW_MAX_ITEMS).map { entry ->
+        DeletePreviewItem(
+            name = entry.name,
+            isDirectory = entry.kind == VFileKind.DIRECTORY,
+            sizeBytes = if (entry.kind == VFileKind.DIRECTORY) null else entry.sizeBytes,
+            parentLocation = entry.parentLocation,
+        )
+    }
+    return DeleteSelectionSummary(
+        previewEntries = previewEntries,
+        directoryCount = directoryCount,
+        fileCount = fileCount,
+        knownTotalBytes = knownTotalBytes,
+    )
+}
+
+/**
+ * 请求删除指定面板中选中的条目，支持默认策略删除与显式跳过回收站的彻底删除。
+ *
+ * 任何不可逆的彻底删除（含显式彻底删除、永久删除设置或远程/平台不支持回收站回退）均强制弹出确认对话框；
+ * 仅当可恢复地移入回收站且用户显式关闭删除确认时直接执行。
+ *
+ * @param paneId 删除来源面板。
+ * @param forcePermanent 为 `true` 时直接以彻底删除模式发起，跳过回收站并强制弹窗确认。
+ */
+internal fun DefaultRootComponent.requestDeleteSelectedInPane(
+    paneId: PaneId,
+    forcePermanent: Boolean = false,
+) {
     if (isTrashLocation(paneState(paneId).location)) {
         requestPermanentDeleteTrashItems(paneId)
         return
     }
     val selectedEntries = selectedEntriesInPane(paneId)
     if (selectedEntries.isEmpty()) return
-    val moveToTrashPreferred = settings.value.deleteMode == DeleteMode.MOVE_TO_TRASH_PREFERRED
-    val willMoveToTrash = moveToTrashPreferred && trashService.isSupported
-    val trashUnavailable = moveToTrashPreferred && !trashService.isSupported
+
+    val hasRemoteEntries = selectedEntries.any { entry -> entry.location.contains("://") }
+    val trashUnavailableReason = when {
+        hasRemoteEntries -> DeleteTrashUnavailableReason.REMOTE_STORAGE
+        !trashService.isSupported -> DeleteTrashUnavailableReason.PLATFORM_UNSUPPORTED
+        else -> DeleteTrashUnavailableReason.NONE
+    }
+    val canMoveToTrash = trashUnavailableReason == DeleteTrashUnavailableReason.NONE
+    val requestedPermanent = forcePermanent || settings.value.deleteMode == DeleteMode.PERMANENT
+    val willMoveToTrash = !requestedPermanent && canMoveToTrash
+    val trashUnavailable = !requestedPermanent && !canMoveToTrash
+
     val request = FileActionDelegate.PendingDeleteRequest(paneId, selectedEntries, willMoveToTrash)
-    if (!settings.value.confirmBeforeDelete && !trashUnavailable) {
+    // 不可逆的彻底删除始终要求二次确认；仅可撤销的回收站移动遵循 confirmBeforeDelete 开关。
+    if (willMoveToTrash && !settings.value.confirmBeforeDelete) {
         fileActionDelegate.executeDeleteRequest(request)
         return
     }
+    val summary = summarizeDeleteEntries(selectedEntries)
     fileActionDelegate.setPendingDeleteRequest(request)
     dialogState.value = RootDialogState.DeleteSelectionConfirmation(
         moveToTrash = willMoveToTrash,
         itemCount = selectedEntries.size,
         trashUnavailable = trashUnavailable,
+        canSwitchToTrash = canMoveToTrash,
+        trashUnavailableReason = if (willMoveToTrash) DeleteTrashUnavailableReason.NONE else trashUnavailableReason,
+        previewEntries = summary.previewEntries,
+        directoryCount = summary.directoryCount,
+        fileCount = summary.fileCount,
+        knownTotalBytes = summary.knownTotalBytes,
     )
+    syncImmediateRootState()
+}
+
+/**
+ * 在删除确认对话框打开期间切换「移到回收站」与「彻底删除」模式，并同步更新待执行删除请求。
+ */
+internal fun DefaultRootComponent.toggleDeleteDialogPermanentMode() {
+    val currentDialog = dialogState.value as? RootDialogState.DeleteSelectionConfirmation ?: return
+    if (!currentDialog.canSwitchToTrash) return
+    val pending = fileActionDelegate.pendingDeleteRequest ?: return
+    val nextMoveToTrash = !currentDialog.moveToTrash
+    fileActionDelegate.setPendingDeleteRequest(pending.copy(moveToTrash = nextMoveToTrash))
+    dialogState.value = currentDialog.copy(
+        moveToTrash = nextMoveToTrash,
+        trashUnavailable = false,
+        trashUnavailableReason = DeleteTrashUnavailableReason.NONE,
+    )
+    syncImmediateRootState()
 }
 
 /**

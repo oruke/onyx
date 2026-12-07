@@ -65,6 +65,8 @@
     <string name="action_undo">撤销</string>
     <string name="action_redo">重做</string>
     <string name="action_delete_selected">删除所选</string>
+    <string name="action_delete_permanently">彻底删除</string>
+    <string name="action_move_to_trash">移到回收站</string>
     <string name="action_extract_here">解压到此处</string>
     <string name="action_extract_to_directory">解压到独立目录</string>
     <string name="action_extract_smart">智能解压</string>
@@ -873,4 +875,24 @@
     <string name="label_thumbnail_disk_cache">缩略图磁盘缓存</string>
     <string name="label_thumbnail_disk_cache_usage">当前占用：%1$s / %2$s</string>
     <string name="action_clear_thumbnail_disk_cache">清理缩略图缓存</string>
+    <string name="label_delete_dialog_title_trash">移到回收站</string>
+    <string name="label_delete_dialog_title_permanent">彻底删除</string>
+    <string name="label_delete_dialog_heading_trash_single">将“%1$s”移到回收站？</string>
+    <string name="label_delete_dialog_heading_trash_multiple">将 %1$d 个项目移到回收站？</string>
+    <string name="label_delete_dialog_heading_permanent_single">彻底删除“%1$s”？</string>
+    <string name="label_delete_dialog_heading_permanent_multiple">彻底删除 %1$d 个项目？</string>
+    <string name="label_delete_dialog_consequence_trash">项目将移至系统回收站，稍后可从回收站还原或撤销。</string>
+    <string name="label_delete_dialog_consequence_permanent">将跳过回收站立即永久删除，删除后无法恢复或撤销。</string>
+    <string name="label_delete_dialog_consequence_remote">网络位置不支持本地回收站，项目将被直接彻底删除且无法恢复。</string>
+    <string name="label_delete_dialog_consequence_trash_unavailable">当前平台不支持回收站，项目将被直接彻底删除且无法恢复。</string>
+    <string name="label_delete_dialog_skip_trash_toggle">跳过回收站，彻底删除（无法恢复）</string>
+    <string name="label_delete_dialog_more_items">以及其余 %1$d 个项目…</string>
+    <string name="label_delete_dialog_summary_folders_files">%1$d 个文件夹 · %2$d 个文件</string>
+    <string name="label_delete_dialog_summary_folders_only">%1$d 个文件夹</string>
+    <string name="label_delete_dialog_summary_files_only">%1$d 个文件</string>
+    <string name="label_delete_dialog_summary_known_size">已知大小 %1$s</string>
+    <string name="label_delete_dialog_summary_includes_folders_hint">不含文件夹内部大小</string>
+    <string name="label_delete_dialog_keyboard_hint">Esc 取消 · Tab 切换 · Enter 确认</string>
+    <string name="label_trash_empty_consequence">回收站中的全部 %1$d 个项目将被彻底清除，此操作无法撤销。</string>
+    <string name="label_trash_empty_consequence_unknown">回收站中的全部项目将被彻底清除，此操作无法撤销。</string>
 </resources>

@@ -24,8 +24,13 @@ internal fun RootComponent.requestTransferSelectedToDirectory(
 internal fun RootComponent.requestTransferSourceToDestination(operation: FileTransferOperation) =
     dispatch(RootIntent.RequestTransferSourceToDestination(operation))
 
+/** 请求删除指定面板选中的条目（遵循用户删除模式设置）。 */
 internal fun RootComponent.requestDeleteSelectedInPane(paneId: PaneId) =
     dispatch(RootIntent.RequestDeleteSelectedInPane(paneId))
+
+/** 请求彻底删除指定面板选中的条目（跳过回收站并强制二次确认）。 */
+internal fun RootComponent.requestPermanentDeleteSelectedInPane(paneId: PaneId) =
+    dispatch(RootIntent.RequestDeleteSelectedInPane(paneId, permanent = true))
 
 internal fun RootComponent.extractSelectedInPane(paneId: PaneId) = dispatch(RootIntent.ExtractSelectedInPane(paneId))
 

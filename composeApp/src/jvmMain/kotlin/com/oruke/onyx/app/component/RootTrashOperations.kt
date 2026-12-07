@@ -68,10 +68,16 @@ internal fun DefaultRootComponent.requestPermanentDeleteTrashItems(
     val targetIds = (explicitEntryIds ?: paneState(paneId).selectedEntryIds)
         .filterTo(linkedSetOf()) { id -> id in validIds }
     if (targetIds.isNotEmpty()) {
+        val targetEntries = readyEntries.filter { entry -> entry.id in targetIds }
+        val summary = summarizeDeleteEntries(targetEntries)
         dialogState.value = RootDialogState.TrashPermanentDeleteConfirmation(
             paneId = paneId,
             entryIds = targetIds,
             itemCount = targetIds.size,
+            previewEntries = summary.previewEntries,
+            directoryCount = summary.directoryCount,
+            fileCount = summary.fileCount,
+            knownTotalBytes = summary.knownTotalBytes,
         )
         syncImmediateRootState()
     }
@@ -227,11 +233,18 @@ internal fun DefaultRootComponent.requestDropEntriesToTrash(sourcePaneId: PaneId
         if (!settings.value.confirmBeforeDelete) {
             fileActionDelegate.executeDeleteRequest(request)
         } else {
+            val summary = summarizeDeleteEntries(selectedEntries)
             fileActionDelegate.setPendingDeleteRequest(request)
             dialogState.value = RootDialogState.DeleteSelectionConfirmation(
                 moveToTrash = true,
                 itemCount = selectedEntries.size,
                 trashUnavailable = false,
+                canSwitchToTrash = true,
+                trashUnavailableReason = DeleteTrashUnavailableReason.NONE,
+                previewEntries = summary.previewEntries,
+                directoryCount = summary.directoryCount,
+                fileCount = summary.fileCount,
+                knownTotalBytes = summary.knownTotalBytes,
             )
             syncImmediateRootState()
         }

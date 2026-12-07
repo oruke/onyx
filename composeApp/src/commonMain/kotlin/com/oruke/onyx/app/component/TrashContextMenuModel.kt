@@ -77,6 +77,7 @@ internal fun trashContextMenu(
                     text = PaneContextMenuText.TRASH_DELETE_PERMANENTLY,
                     icon = PaneContextMenuIcon.DELETE,
                     enabled = true,
+                    destructive = true,
                     command = TrashContextMenuCommand(TrashContextMenuAction.DeletePermanently(targetIds)),
                 ),
             )
@@ -106,6 +107,7 @@ internal fun trashContextMenu(
                     text = PaneContextMenuText.TRASH_EMPTY,
                     icon = PaneContextMenuIcon.DELETE,
                     enabled = totalTrashCount > 0,
+                    destructive = true,
                     command = TrashContextMenuCommand(TrashContextMenuAction.EmptyTrash),
                 ),
             )
@@ -125,6 +127,7 @@ internal fun trashContextMenu(
                     text = PaneContextMenuText.TRASH_EMPTY,
                     icon = PaneContextMenuIcon.DELETE,
                     enabled = totalTrashCount > 0,
+                    destructive = true,
                     command = TrashContextMenuCommand(TrashContextMenuAction.EmptyTrash),
                 ),
             )

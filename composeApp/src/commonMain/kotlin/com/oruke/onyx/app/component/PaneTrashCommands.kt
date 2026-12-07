@@ -15,7 +15,8 @@ internal fun trashCommandEnabled(
 ): Boolean =
     when (command) {
         PaneCommand.OPEN_SELECTION -> state.selectedEntryIds.size == 1
-        PaneCommand.DELETE_SELECTION -> state.selectedEntryIds.isNotEmpty()
+        PaneCommand.DELETE_SELECTION,
+        PaneCommand.DELETE_PERMANENTLY -> state.selectedEntryIds.isNotEmpty()
         PaneCommand.UNDO_LAST_OPERATION -> executionContext.canUndo
         PaneCommand.REDO_LAST_OPERATION -> executionContext.canRedo
         PaneCommand.GO_UP -> executionContext.canGoUp

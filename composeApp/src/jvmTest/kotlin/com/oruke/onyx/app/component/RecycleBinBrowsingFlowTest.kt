@@ -230,6 +230,80 @@ class RecycleBinBrowsingFlowTest {
     }
 
     /**
+     * 验证普通目录的显式彻底删除与弹窗内模式切换：
+     * - 即使关闭普通删除确认，显式彻底删除仍强制弹出确认对话框并携带条目摘要；
+     * - 支持弹窗内切换移入回收站 ↔ 彻底删除，最终彻底删除后文件直接从磁盘消失且不进入回收站。
+     */
+    @Test
+    fun permanentDeleteInRegularDirectoryForcesConfirmationSupportsToggleAndBypassesTrash() = runBlocking {
+        withRecycleBinFixture {
+            val secretFile = Files.writeString(localDir.resolve("secret-dump.log"), "sensitive payload")
+            val cacheFile = Files.writeString(localDir.resolve("cache.tmp"), "temporary bytes")
+            openLocalDir()
+
+            rootComponent.dispatch(
+                RootIntent.UpdateSettings(
+                    rootComponent.state.value.settings.copy(confirmBeforeDelete = false),
+                ),
+            )
+            awaitCondition { !rootComponent.state.value.settings.confirmBeforeDelete }
+
+            val secretEntry = awaitPaneEntryNamed("secret-dump.log")
+            val cacheEntry = awaitPaneEntryNamed("cache.tmp")
+            rootComponent.primaryPane.dispatch(PaneIntent.SelectEntry(secretEntry.id))
+
+            // 1. 显式发起彻底删除（Shift+Delete / 右键彻底删除）：必须强制弹窗确认
+            rootComponent.dispatch(RootIntent.RequestDeleteSelectedInPane(PaneId.PRIMARY, permanent = true))
+            val permanentDialog = assertIs<RootDialogState.DeleteSelectionConfirmation>(
+                rootComponent.state.value.dialogState,
+            )
+            assertFalse(permanentDialog.moveToTrash, "彻底删除弹窗应处于不可逆模式")
+            assertTrue(permanentDialog.canSwitchToTrash, "本地支持回收站时应允许在弹窗内切回移入回收站")
+            assertEquals(1, permanentDialog.itemCount)
+            assertEquals(listOf("secret-dump.log"), permanentDialog.previewEntries.map { it.name })
+
+            // 2. 在弹窗内切回移入回收站，再切回彻底删除
+            rootComponent.dispatch(RootIntent.ToggleDeleteDialogPermanentMode)
+            assertTrue(
+                assertIs<RootDialogState.DeleteSelectionConfirmation>(rootComponent.state.value.dialogState)
+                    .moveToTrash,
+            )
+            rootComponent.dispatch(RootIntent.ToggleDeleteDialogPermanentMode)
+            assertFalse(
+                assertIs<RootDialogState.DeleteSelectionConfirmation>(rootComponent.state.value.dialogState)
+                    .moveToTrash,
+            )
+
+            // 3. 确认彻底删除：文件直接从磁盘移除且回收站计数为 0
+            rootComponent.dispatch(RootIntent.ConfirmDialog)
+            awaitCondition { !Files.exists(secretFile) }
+            awaitTasksCompleted()
+            assertFalse(Files.exists(secretFile))
+            assertEquals(0, trashService.listItems().getOrThrow().size, "彻底删除不得经过回收站")
+
+            // 4. 开启常规删除确认，常规发起删除后在弹窗内勾选彻底删除并确认
+            rootComponent.dispatch(
+                RootIntent.UpdateSettings(
+                    rootComponent.state.value.settings.copy(confirmBeforeDelete = true),
+                ),
+            )
+            awaitCondition { rootComponent.state.value.settings.confirmBeforeDelete }
+            rootComponent.primaryPane.dispatch(PaneIntent.SelectEntry(cacheEntry.id))
+            rootComponent.dispatch(RootIntent.RequestDeleteSelectedInPane(PaneId.PRIMARY, permanent = false))
+            assertTrue(
+                assertIs<RootDialogState.DeleteSelectionConfirmation>(rootComponent.state.value.dialogState)
+                    .moveToTrash,
+            )
+            rootComponent.dispatch(RootIntent.ToggleDeleteDialogPermanentMode)
+            rootComponent.dispatch(RootIntent.ConfirmDialog)
+            awaitCondition { !Files.exists(cacheFile) }
+            awaitTasksCompleted()
+            assertFalse(Files.exists(cacheFile))
+            assertEquals(0, trashService.listItems().getOrThrow().size, "弹窗切彻底删除后不得进入回收站")
+        }
+    }
+
+    /**
      * 验证打开原位置行为：原父目录存在时顺利导航，原父目录不存在时展示本地化操作失败反馈。
      */
     @Test

@@ -123,24 +123,73 @@ internal sealed interface SessionRestoreState {
     ) : SessionRestoreState
 }
 
+/** 无法移入系统回收站的原因分类。 */
+internal enum class DeleteTrashUnavailableReason {
+    /** 支持移入回收站。 */
+    NONE,
+
+    /** 当前操作系统平台不支持回收站能力。 */
+    PLATFORM_UNSUPPORTED,
+
+    /** 所选目标包含远程协议路径，不支持本地系统回收站。 */
+    REMOTE_STORAGE,
+}
+
+/** 删除确认弹窗中的单条目可视化预览摘要，严格收敛到抽象字段不暴露底层文件系统对象。 */
+internal data class DeletePreviewItem(
+    /** 条目显示名称。 */
+    val name: String,
+    /** 是否为文件夹。 */
+    val isDirectory: Boolean,
+    /** 已知文件大小（字节），文件夹或未知时为 `null`。 */
+    val sizeBytes: Long?,
+    /** 所在父目录路径，用于单项确认或路径核对。 */
+    val parentLocation: String? = null,
+)
+
 internal sealed interface RootDialogState {
+    /** 删除所选条目的确认对话框状态，支持按能力在移入回收站与彻底删除之间切换。 */
     data class DeleteSelectionConfirmation(
+        /** 当前是否以移入系统回收站方式执行；`false` 表示直接彻底删除。 */
         val moveToTrash: Boolean,
+        /** 待删除的有效条目总数。 */
         val itemCount: Int,
+        /** 是否因平台或存储限制导致回收站不可用。 */
         val trashUnavailable: Boolean,
+        /** 是否允许用户在当前弹窗内切换移入回收站与彻底删除模式。 */
+        val canSwitchToTrash: Boolean = false,
+        /** 回收站不可用的具体原因。 */
+        val trashUnavailableReason: DeleteTrashUnavailableReason = if (trashUnavailable) {
+            DeleteTrashUnavailableReason.PLATFORM_UNSUPPORTED
+        } else {
+            DeleteTrashUnavailableReason.NONE
+        },
+        /** 用于弹窗预览的前若干条目标摘要。 */
+        val previewEntries: List<DeletePreviewItem> = emptyList(),
+        /** 待删除条目中的文件夹数量。 */
+        val directoryCount: Int = 0,
+        /** 待删除条目中的文件数量。 */
+        val fileCount: Int = 0,
+        /** 待删除文件中已知字节大小总和。 */
+        val knownTotalBytes: Long = 0L,
     ) : RootDialogState
 
-    /**
-     * 回收站内永久删除所选条目的强制确认对话框状态。
-     *
-     * @property paneId 发起删除操作的面板标识。
-     * @property entryIds 待永久删除的回收站条目 ID 集合。
-     * @property itemCount 待永久删除的条目数量。
-     */
+    /** 回收站内永久删除所选条目的强制确认对话框状态。 */
     data class TrashPermanentDeleteConfirmation(
+        /** 发起删除操作的面板标识。 */
         val paneId: PaneId,
+        /** 待永久删除的回收站条目 ID 集合。 */
         val entryIds: Set<String>,
+        /** 待永久删除的条目数量。 */
         val itemCount: Int,
+        /** 用于弹窗预览的前若干条目标摘要。 */
+        val previewEntries: List<DeletePreviewItem> = emptyList(),
+        /** 待永久删除条目中的文件夹数量。 */
+        val directoryCount: Int = 0,
+        /** 待永久删除条目中的文件数量。 */
+        val fileCount: Int = 0,
+        /** 待永久删除文件中已知字节大小总和。 */
+        val knownTotalBytes: Long = 0L,
     ) : RootDialogState
 
     /**
@@ -648,9 +697,16 @@ internal sealed interface RootIntent {
         val operation: FileTransferOperation,
     ) : RootIntent
 
+    /** 请求删除指定面板中选中的条目，可选强制跳过回收站直接彻底删除。 */
     data class RequestDeleteSelectedInPane(
+        /** 发起删除操作的面板标识。 */
         val paneId: PaneId,
+        /** 为 `true` 时直接以彻底删除模式发起，跳过回收站并强制弹窗确认。 */
+        val permanent: Boolean = false,
     ) : RootIntent
+
+    /** 在删除确认对话框内切换「移到回收站」与「彻底删除」模式。 */
+    data object ToggleDeleteDialogPermanentMode : RootIntent
 
     /** 还原指定面板中选中的回收站条目（可显式指定右键目标 ID 集合）。 */
     data class RestoreSelectedTrashItems(

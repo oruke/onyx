@@ -92,6 +92,7 @@ private val PANE_SHORTCUT_COMMANDS = listOf(
     OnyxCommand.UndoLastOperation,
     OnyxCommand.RedoLastOperation,
     OnyxCommand.DeleteSelection,
+    OnyxCommand.DeletePermanently,
     OnyxCommand.SelectAll,
     OnyxCommand.Filter,
     OnyxCommand.ToggleFavorite,

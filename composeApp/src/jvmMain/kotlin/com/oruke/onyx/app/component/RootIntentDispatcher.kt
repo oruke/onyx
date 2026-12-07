@@ -411,7 +411,11 @@ private fun DefaultRootComponent.dispatchRootTransferIntent(intent: RootIntent):
         }
 
         is RootIntent.RequestDeleteSelectedInPane -> {
-            requestDeleteSelectedInPane(intent.paneId); true
+            requestDeleteSelectedInPane(intent.paneId, intent.permanent); true
+        }
+
+        RootIntent.ToggleDeleteDialogPermanentMode -> {
+            toggleDeleteDialogPermanentMode(); true
         }
 
         RootIntent.UndoLastFileOperation -> {

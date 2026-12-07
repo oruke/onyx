@@ -145,6 +145,51 @@ internal fun rememberOnyxOutlinedButtonStyle(
     )
 }
 
+/**
+ * 基于当前 [palette] 构建主题化的危险实心主按钮样式，用于彻底删除、清空回收站等不可逆操作的高警示确认按钮。
+ *
+ * @param palette 当前生效的语义调色板。
+ * @param baseStyle Jewel 基础主按钮样式。
+ * @return 保持高对比度前景与悬停/按下反馈的危险主按钮样式。
+ */
+@Composable
+internal fun rememberOnyxDestructiveButtonStyle(
+    palette: OnyxPalette,
+    baseStyle: ButtonStyle,
+): ButtonStyle = remember(palette, baseStyle) {
+    val isDark = palette.surface.luminance() < DARK_SURFACE_LUMINANCE_THRESHOLD
+    val background = if (isDark) {
+        mixButtonColors(palette.error, palette.surface, DARK_DESTRUCTIVE_SURFACE_MIX)
+    } else {
+        palette.error
+    }
+    val hovered = mixButtonColors(background, Color.White, ACCENT_HOVER_LIGHTEN)
+    val pressed = mixButtonColors(background, Color.Black, DESTRUCTIVE_PRESSED_DARKEN)
+    val content = contrastTextOn(background)
+    val focusBorder = if (isDark) LightFocusRingColor else DarkContrastTextColor
+    ButtonStyle(
+        colors = ButtonColors(
+            background = SolidColor(background),
+            backgroundDisabled = SolidColor(palette.surfaceVariant.copy(alpha = DISABLED_BG_ALPHA)),
+            backgroundFocused = SolidColor(background),
+            backgroundPressed = SolidColor(pressed),
+            backgroundHovered = SolidColor(hovered),
+            content = content,
+            contentDisabled = palette.disabledForeground,
+            contentFocused = content,
+            contentPressed = content,
+            contentHovered = content,
+            border = SolidColor(background),
+            borderDisabled = SolidColor(palette.outlineVariant),
+            borderFocused = SolidColor(focusBorder),
+            borderPressed = SolidColor(pressed),
+            borderHovered = SolidColor(hovered),
+        ),
+        metrics = baseStyle.metrics,
+        focusOutlineAlignment = baseStyle.focusOutlineAlignment,
+    )
+}
+
 private fun mixButtonColors(from: Color, to: Color, fraction: Float): Color {
     val t = fraction.coerceIn(0f, 1f)
     val inv = 1f - t
@@ -160,7 +205,10 @@ private val COMPACT_BUTTON_MIN_WIDTH = 36.dp
 private val COMPACT_BUTTON_MIN_HEIGHT = 22.dp
 private val CompactButtonPadding = PaddingValues(horizontal = 10.dp, vertical = 3.dp)
 private const val DARK_ACCENT_SURFACE_MIX = 0.14f
+private const val DARK_DESTRUCTIVE_SURFACE_MIX = 0.10f
+private const val DARK_SURFACE_LUMINANCE_THRESHOLD = 0.4f
 private const val ACCENT_HOVER_LIGHTEN = 0.10f
+private const val DESTRUCTIVE_PRESSED_DARKEN = 0.14f
 private const val BRIGHT_ACCENT_LUMINANCE_THRESHOLD = 0.36f
 private const val DISABLED_BG_ALPHA = 0.5f
 private const val DARK_OUTLINED_HOVER_ALPHA = 0.45f

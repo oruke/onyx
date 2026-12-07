@@ -18,7 +18,10 @@ import com.oruke.onyx.vfs.api.FileContextMenuSection
 internal data class PaneActions(
     /** 在根组件执行指定自定义命令，菜单可显式指定目标文件。 */
     val onUserCommand: (String, List<VFile>?) -> Unit = { _, _ -> },
+    /** 请求删除当前选择项（遵循删除模式设置）。 */
     val onDeleteSelection: () -> Unit,
+    /** 请求跳过回收站直接彻底删除当前选择项。 */
+    val onDeletePermanently: () -> Unit = {},
     val onExtractSelection: () -> Unit,
     val onExtractToDirectory: () -> Unit,
     val onExtractSmart: () -> Unit,

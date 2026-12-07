@@ -466,6 +466,7 @@ private fun PaneContextMenuItemNode(
         ContextMenuItem(
             text = text,
             enabled = item.enabled && command != null,
+            destructive = item.destructive,
             iconKey = iconKey,
             iconPath = item.iconPath,
             keyboardFocused = keyboardFocused,
@@ -595,12 +596,65 @@ private fun ContextMenuSubmenuItem(
  * @param trailingIconKey 尾部展开箭头等辅助图标。
  * @param onPointerEnter 指针进入当前启用项时的回调。
  */
+/** 右键菜单单行在不同交互态与危险态下的配色集合。 */
+private data class ContextMenuItemColors(
+    /** 行背景色。 */
+    val background: Color,
+    /** 主文案与危险图标前景色。 */
+    val contentColor: Color,
+    /** 右侧快捷键提示前景色。 */
+    val shortcutColor: Color,
+    /** 左侧内置图标着色。 */
+    val iconTint: Color,
+)
+
+/**
+ * 根据菜单项启用态、高亮态与危险态解析统一配色。
+ *
+ * @param palette 当前主题语义调色板。
+ * @param enabled 菜单项是否启用。
+ * @param highlighted 是否处于悬停或键盘高亮态。
+ * @param destructive 是否为不可逆危险操作。
+ * @return 解析后的行配色集合。
+ */
+private fun resolveContextMenuItemColors(
+    palette: com.oruke.onyx.ui.theme.OnyxPalette,
+    enabled: Boolean,
+    highlighted: Boolean,
+    destructive: Boolean,
+): ContextMenuItemColors {
+    val background = when {
+        !highlighted -> Color.Transparent
+        destructive -> palette.error.copy(alpha = DESTRUCTIVE_MENU_HOVER_ALPHA)
+        else -> palette.rowHoverBackground
+    }
+    val contentColor = when {
+        !enabled -> palette.disabledForeground
+        destructive -> palette.errorForeground
+        else -> palette.foreground
+    }
+    val shortcutColor = if (enabled && destructive) {
+        palette.errorForeground.copy(alpha = DESTRUCTIVE_SHORTCUT_ALPHA)
+    } else {
+        palette.mutedForeground
+    }
+    val iconTint = if (enabled && destructive) palette.errorForeground else Color.Unspecified
+    return ContextMenuItemColors(
+        background = background,
+        contentColor = contentColor,
+        shortcutColor = shortcutColor,
+        iconTint = iconTint,
+    )
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
+@Suppress("LongParameterList")
 @Composable
 private fun ContextMenuItem(
     text: String,
     enabled: Boolean,
     iconKey: IconKey,
+    destructive: Boolean = false,
     iconPath: String? = null,
     keyboardFocused: Boolean = false,
     onClick: () -> Unit,
@@ -611,10 +665,13 @@ private fun ContextMenuItem(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
-    val highlighted = enabled && (isHovered || keyboardFocused)
-    val background = if (highlighted) LocalOnyxPalette.current.rowHoverBackground else Color.Transparent
-    val contentColor = if (enabled) LocalOnyxPalette.current.foreground else LocalOnyxPalette.current.disabledForeground
-    val shortcutHint = if (command == null) null else onyxCommandShortcutHint(command, commandShortcuts)
+    val colors = resolveContextMenuItemColors(
+        palette = LocalOnyxPalette.current,
+        enabled = enabled,
+        highlighted = enabled && (isHovered || keyboardFocused),
+        destructive = destructive,
+    )
+    val shortcutHint = command?.let { onyxCommandShortcutHint(it, commandShortcuts) }
 
     Row(
         modifier = Modifier
@@ -623,27 +680,31 @@ private fun ContextMenuItem(
             .onPointerEvent(PointerEventType.Enter) {
                 if (enabled) onPointerEnter()
             }
-            .background(background, RoundedCornerShape(4.dp))
+            .background(colors.background, RoundedCornerShape(4.dp))
             .clickable(interactionSource = interactionSource, indication = null, enabled = enabled, onClick = onClick)
             .alpha(if (enabled) 1f else DISABLED_CONTEXT_MENU_ALPHA)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ContextMenuLeadingIcon(iconKey = iconKey, iconPath = iconPath)
+        ContextMenuLeadingIcon(
+            iconKey = iconKey,
+            iconPath = iconPath,
+            tint = colors.iconTint,
+        )
         Text(
             text = text,
             modifier = Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             fontSize = 12.sp,
-            color = contentColor,
+            color = colors.contentColor,
         )
         if (shortcutHint != null) {
             Text(
                 text = shortcutHint,
                 fontSize = 11.sp,
-                color = LocalOnyxPalette.current.mutedForeground,
+                color = colors.shortcutColor,
             )
         }
         if (trailingIconKey != null) {
@@ -657,11 +718,13 @@ private fun ContextMenuItem(
  *
  * @param iconKey 内置 Jewel 图标键。
  * @param iconPath 平台图标路径或标识。
+ * @param tint 可选图标着色（危险操作时使用错误前景色强化警示）。
  */
 @Composable
 private fun ContextMenuLeadingIcon(
     iconKey: IconKey,
     iconPath: String?,
+    tint: Color = Color.Unspecified,
 ) {
     var bitmap by remember(iconPath) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(iconPath) {
@@ -679,7 +742,7 @@ private fun ContextMenuLeadingIcon(
             modifier = Modifier.size(CONTEXT_MENU_ICON_SIZE_DP.dp),
         )
     } else {
-        Icon(key = iconKey, contentDescription = null)
+        Icon(key = iconKey, contentDescription = null, tint = tint)
     }
 }
 
@@ -722,3 +785,9 @@ private const val CONTEXT_MENU_ICON_SIZE_DP = 16
 
 /** 禁用菜单项的显示透明度。 */
 private const val DISABLED_CONTEXT_MENU_ALPHA = 0.55f
+
+/** 危险菜单项悬停或键盘高亮时的警示底色透明度。 */
+private const val DESTRUCTIVE_MENU_HOVER_ALPHA = 0.16f
+
+/** 危险菜单项右侧快捷键提示的透明度。 */
+private const val DESTRUCTIVE_SHORTCUT_ALPHA = 0.78f

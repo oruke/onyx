@@ -759,6 +759,7 @@ private fun AppDialogHost(state: RootState, dispatch: (RootIntent) -> Unit) {
     when (val dialogState = state.dialogState) {
         is RootDialogState.DeleteSelectionConfirmation -> ConfirmationDialog(
             state = dialogState,
+            onTogglePermanentMode = { dispatch(RootIntent.ToggleDeleteDialogPermanentMode) },
             onConfirm = { dispatch(RootIntent.ConfirmDialog) },
             onDismiss = { dispatch(RootIntent.DismissDialog) },
         )

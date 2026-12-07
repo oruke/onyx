@@ -31,6 +31,8 @@ internal enum class PaneContextMenuText {
     NEW_FILE,
     NEW_DIRECTORY,
     DELETE_SELECTED,
+    /** 跳过回收站直接彻底删除所选项。 */
+    DELETE_PERMANENTLY,
     ARCHIVE,
     EXTRACT_HERE,
     EXTRACT_TO_DIRECTORY,
@@ -145,26 +147,25 @@ internal sealed interface PaneContextMenuNode {
     /** 菜单分隔线。 */
     data object Divider : PaneContextMenuNode
 
-    /**
-     * 可点击或可展开菜单项。
-     *
-     * @property id 菜单节点稳定 ID。
-     * @property text 内置文案语义，平台菜单项可为空。
-     * @property displayName 平台菜单项显示名称。
-     * @property icon 图标语义。
-     * @property iconPath 平台动态图标路径或标识。
-     * @property enabled 菜单项是否可点击。
-     * @property command 点击时执行的统一菜单命令。
-     * @property children 级联子菜单节点。
-     */
+    /** 可点击或可展开菜单项。 */
     data class Item(
+        /** 菜单节点稳定 ID。 */
         val id: String,
+        /** 内置文案语义，平台菜单项可为空。 */
         val text: PaneContextMenuText? = null,
+        /** 平台菜单项显示名称。 */
         val displayName: String? = null,
+        /** 图标语义。 */
         val icon: PaneContextMenuIcon,
+        /** 平台动态图标路径或标识。 */
         val iconPath: String? = null,
+        /** 菜单项是否可点击。 */
         val enabled: Boolean = true,
+        /** 是否为不可逆危险操作（用于渲染危险警示色）。 */
+        val destructive: Boolean = false,
+        /** 点击时执行的统一菜单命令。 */
         val command: PaneContextMenuCommand? = null,
+        /** 级联子菜单节点。 */
         val children: List<PaneContextMenuNode> = emptyList(),
     ) : PaneContextMenuNode
 }
@@ -414,8 +415,18 @@ internal object PaneContextMenuModelBuilder {
         add(
             paneItem(
                 "delete", PaneContextMenuText.DELETE_SELECTED, PaneContextMenuIcon.DELETE,
-                PaneCommand.DELETE_SELECTION, selectedCount > 0
-            )
+                PaneCommand.DELETE_SELECTION, selectedCount > 0,
+            ),
+        )
+        add(
+            paneItem(
+                id = "delete-permanently",
+                text = PaneContextMenuText.DELETE_PERMANENTLY,
+                icon = PaneContextMenuIcon.DELETE,
+                command = PaneCommand.DELETE_PERMANENTLY,
+                enabled = selectedCount > 0,
+                destructive = true,
+            ),
         )
         if (selectedCount > 0) {
             val archiveChildren = buildList {
@@ -529,20 +540,24 @@ internal object PaneContextMenuModelBuilder {
      * @param icon 菜单项图标语义。
      * @param command 面板命令。
      * @param enabled 是否允许点击。
+     * @param destructive 是否为不可逆危险操作。
      * @return 统一菜单节点。
      */
+    @Suppress("LongParameterList")
     private fun paneItem(
         id: String,
         text: PaneContextMenuText,
         icon: PaneContextMenuIcon,
         command: PaneCommand,
         enabled: Boolean = true,
+        destructive: Boolean = false,
     ): PaneContextMenuNode.Item {
         return PaneContextMenuNode.Item(
             id = id,
             text = text,
             icon = icon,
             enabled = enabled,
+            destructive = destructive,
             command = PaneContextMenuCommand.Pane(command),
         )
     }

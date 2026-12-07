@@ -65,6 +65,8 @@
     <string name="action_undo">元に戻す</string>
     <string name="action_redo">やり直し</string>
     <string name="action_delete_selected">選択項目を削除</string>
+    <string name="action_delete_permanently">完全に削除</string>
+    <string name="action_move_to_trash">ゴミ箱へ移動</string>
     <string name="action_extract_here">ここに解凍</string>
     <string name="action_extract_to_directory">フォルダに解凍</string>
     <string name="action_extract_smart">スマート解凍</string>
@@ -875,4 +877,24 @@
     <string name="label_thumbnail_disk_cache">サムネイルディスクキャッシュ</string>
     <string name="label_thumbnail_disk_cache_usage">使用量：%1$s / %2$s</string>
     <string name="action_clear_thumbnail_disk_cache">サムネイルキャッシュを削除</string>
+    <string name="label_delete_dialog_title_trash">ゴミ箱へ移動</string>
+    <string name="label_delete_dialog_title_permanent">完全に削除</string>
+    <string name="label_delete_dialog_heading_trash_single">「%1$s」をゴミ箱へ移動しますか？</string>
+    <string name="label_delete_dialog_heading_trash_multiple">%1$d 件の項目をゴミ箱へ移動しますか？</string>
+    <string name="label_delete_dialog_heading_permanent_single">「%1$s」を完全に削除しますか？</string>
+    <string name="label_delete_dialog_heading_permanent_multiple">%1$d 件の項目を完全に削除しますか？</string>
+    <string name="label_delete_dialog_consequence_trash">項目はシステムのゴミ箱に移動され、後から復元または元に戻せます。</string>
+    <string name="label_delete_dialog_consequence_permanent">ゴミ箱を経由せず直ちに完全削除されます。復元や取り消しはできません。</string>
+    <string name="label_delete_dialog_consequence_remote">ネットワーク上の場所はローカルのゴミ箱に対応していないため、直ちに完全削除され復元できません。</string>
+    <string name="label_delete_dialog_consequence_trash_unavailable">このプラットフォームではゴミ箱を利用できないため、直ちに完全削除され復元できません。</string>
+    <string name="label_delete_dialog_skip_trash_toggle">ゴミ箱を経由せず完全に削除する（復元不可）</string>
+    <string name="label_delete_dialog_more_items">ほか %1$d 件の項目…</string>
+    <string name="label_delete_dialog_summary_folders_files">フォルダー %1$d 件 · ファイル %2$d 件</string>
+    <string name="label_delete_dialog_summary_folders_only">フォルダー %1$d 件</string>
+    <string name="label_delete_dialog_summary_files_only">ファイル %1$d 件</string>
+    <string name="label_delete_dialog_summary_known_size">合計 %1$s</string>
+    <string name="label_delete_dialog_summary_includes_folders_hint">フォルダー内を除く</string>
+    <string name="label_delete_dialog_keyboard_hint">Esc キャンセル · Tab 切替 · Enter 確定</string>
+    <string name="label_trash_empty_consequence">ゴミ箱内の全 %1$d 件が完全に消去され、復元できません。</string>
+    <string name="label_trash_empty_consequence_unknown">ゴミ箱内のすべての項目が完全に消去され、復元できません。</string>
 </resources>

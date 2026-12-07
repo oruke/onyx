@@ -65,6 +65,8 @@
     <string name="action_undo">Undo</string>
     <string name="action_redo">Redo</string>
     <string name="action_delete_selected">Delete Selected</string>
+    <string name="action_delete_permanently">Delete Permanently</string>
+    <string name="action_move_to_trash">Move to Trash</string>
     <string name="action_extract_here">Extract Here</string>
     <string name="action_extract_to_directory">Extract to Directory</string>
     <string name="action_extract_smart">Smart Extract</string>
@@ -875,4 +877,24 @@
     <string name="label_thumbnail_disk_cache">Thumbnail Disk Cache</string>
     <string name="label_thumbnail_disk_cache_usage">Disk usage: %1$s / %2$s</string>
     <string name="action_clear_thumbnail_disk_cache">Clear Thumbnail Cache</string>
+    <string name="label_delete_dialog_title_trash">Move to Trash</string>
+    <string name="label_delete_dialog_title_permanent">Delete Permanently</string>
+    <string name="label_delete_dialog_heading_trash_single">Move "%1$s" to Trash?</string>
+    <string name="label_delete_dialog_heading_trash_multiple">Move %1$d items to Trash?</string>
+    <string name="label_delete_dialog_heading_permanent_single">Permanently delete "%1$s"?</string>
+    <string name="label_delete_dialog_heading_permanent_multiple">Permanently delete %1$d items?</string>
+    <string name="label_delete_dialog_consequence_trash">Items will be moved to the system Recycle Bin and can be restored or undone later.</string>
+    <string name="label_delete_dialog_consequence_permanent">Bypasses the Recycle Bin. Deleted items cannot be recovered or undone.</string>
+    <string name="label_delete_dialog_consequence_remote">Network locations do not support the local Recycle Bin. Items will be permanently deleted and cannot be recovered.</string>
+    <string name="label_delete_dialog_consequence_trash_unavailable">Recycle Bin is unavailable on this platform. Items will be permanently deleted and cannot be recovered.</string>
+    <string name="label_delete_dialog_skip_trash_toggle">Bypass Recycle Bin and delete permanently (cannot be undone)</string>
+    <string name="label_delete_dialog_more_items">and %1$d more item(s)…</string>
+    <string name="label_delete_dialog_summary_folders_files">%1$d folder(s) · %2$d file(s)</string>
+    <string name="label_delete_dialog_summary_folders_only">%1$d folder(s)</string>
+    <string name="label_delete_dialog_summary_files_only">%1$d file(s)</string>
+    <string name="label_delete_dialog_summary_known_size">%1$s</string>
+    <string name="label_delete_dialog_summary_includes_folders_hint">excluding folder contents</string>
+    <string name="label_delete_dialog_keyboard_hint">Esc Cancel · Tab Switch · Enter Confirm</string>
+    <string name="label_trash_empty_consequence">All %1$d item(s) currently in the Recycle Bin will be permanently erased and cannot be recovered.</string>
+    <string name="label_trash_empty_consequence_unknown">All items currently in the Recycle Bin will be permanently erased and cannot be recovered.</string>
 </resources>

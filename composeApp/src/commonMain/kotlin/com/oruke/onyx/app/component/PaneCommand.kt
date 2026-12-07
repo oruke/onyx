@@ -13,6 +13,7 @@ internal enum class PaneCommand {
     NEW_FILE,
     NEW_DIRECTORY,
     DELETE_SELECTION,
+    DELETE_PERMANENTLY,
     COPY_SELECTION,
     CUT_SELECTION,
     PASTE,
@@ -29,28 +30,27 @@ internal enum class PaneCommand {
     COMMAND_PALETTE,
 }
 
-/**
- * 面板命令执行时需要从 Root 或跨面板状态注入的能力。
- *
- * @property onBeginCreateDirectory 进入批量新建目录流程。
- * @property onCopySelection 暂存当前面板选择项为复制源。
- * @property onCutSelection 暂存当前面板选择项为移动源。
- * @property onPaste 将剪贴板或暂存文件操作粘贴到当前面板。
- * @property onUndo 撤销上一条文件操作。
- * @property onRedo 重做上一条文件操作。
- * @property onDeleteSelection 请求删除当前面板选择项。
- * @property onToggleFavoriteLocation 切换指定路径的收藏状态。
- * @property onOpenSettings 打开设置界面。
- */
+/** 面板命令执行时需要从 Root 或跨面板状态注入的能力。 */
 internal data class PaneCommandExternalActions(
+    /** 进入批量新建目录流程。 */
     val onBeginCreateDirectory: () -> Unit,
+    /** 暂存当前面板选择项为复制源。 */
     val onCopySelection: () -> Unit,
+    /** 暂存当前面板选择项为移动源。 */
     val onCutSelection: () -> Unit,
+    /** 将剪贴板或暂存文件操作粘贴到当前面板。 */
     val onPaste: () -> Unit,
+    /** 撤销上一条文件操作。 */
     val onUndo: () -> Unit,
+    /** 重做上一条文件操作。 */
     val onRedo: () -> Unit,
+    /** 请求删除当前面板选择项。 */
     val onDeleteSelection: () -> Unit,
+    /** 请求跳过回收站彻底删除当前面板选择项。 */
+    val onDeletePermanently: () -> Unit = {},
+    /** 切换指定路径的收藏状态。 */
     val onToggleFavoriteLocation: (String) -> Unit,
+    /** 打开设置界面。 */
     val onOpenSettings: () -> Unit,
 )
 
@@ -126,6 +126,7 @@ internal class PaneCommandController(
             PaneCommand.OPEN_SELECTION_IN_NEW_WINDOW -> selectedCount == 1 && selectedBrowsableDirectoryCount() == 1
 
             PaneCommand.DELETE_SELECTION,
+            PaneCommand.DELETE_PERMANENTLY,
             PaneCommand.COPY_SELECTION,
             PaneCommand.CUT_SELECTION -> selectedCount > 0
 
@@ -210,6 +211,10 @@ internal class PaneCommandController(
 
             PaneCommand.DELETE_SELECTION -> executeIfEnabled(command) {
                 externalActions.onDeleteSelection()
+            }
+
+            PaneCommand.DELETE_PERMANENTLY -> executeIfEnabled(command) {
+                externalActions.onDeletePermanently()
             }
 
             PaneCommand.FILTER -> {

@@ -134,6 +134,11 @@ class PaneContextMenuModelTest {
         assertTrue(requireNotNull(items["copy"]).enabled)
         assertTrue(requireNotNull(items["cut"]).enabled)
         assertTrue(requireNotNull(items["delete"]).enabled)
+        val permanentDelete = requireNotNull(items["delete-permanently"])
+        assertTrue(permanentDelete.enabled)
+        assertTrue(permanentDelete.destructive)
+        assertEquals(PaneContextMenuText.DELETE_PERMANENTLY, permanentDelete.text)
+        assertEquals(PaneContextMenuCommand.Pane(PaneCommand.DELETE_PERMANENTLY), permanentDelete.command)
     }
 
     /**

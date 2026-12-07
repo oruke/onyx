@@ -15,6 +15,7 @@ import onyx.composeapp.generated.resources.action_copy_name
 import onyx.composeapp.generated.resources.action_copy_path
 import onyx.composeapp.generated.resources.action_create_zip
 import onyx.composeapp.generated.resources.action_cut
+import onyx.composeapp.generated.resources.action_delete_permanently
 import onyx.composeapp.generated.resources.action_delete_selected
 import onyx.composeapp.generated.resources.action_device_eject
 import onyx.composeapp.generated.resources.action_device_mount
@@ -80,6 +81,7 @@ internal fun PaneContextMenuText.stringResourceKey(): StringResource {
         PaneContextMenuText.NEW_FILE -> Res.string.action_new_file
         PaneContextMenuText.NEW_DIRECTORY -> Res.string.action_new_directory
         PaneContextMenuText.DELETE_SELECTED -> Res.string.action_delete_selected
+        PaneContextMenuText.DELETE_PERMANENTLY -> Res.string.action_delete_permanently
         PaneContextMenuText.ARCHIVE -> Res.string.action_archive
         PaneContextMenuText.EXTRACT_HERE -> Res.string.action_extract_here
         PaneContextMenuText.EXTRACT_TO_DIRECTORY -> Res.string.action_extract_to_directory

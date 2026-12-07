@@ -15,12 +15,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.oruke.onyx.ui.theme.LocalOnyxPalette
 import com.oruke.onyx.ui.theme.rememberOnyxButtonStyle
+import com.oruke.onyx.ui.theme.rememberOnyxDestructiveButtonStyle
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.foundation.theme.LocalTextStyle
 import org.jetbrains.jewel.ui.component.CheckboxRow
@@ -81,21 +83,32 @@ internal fun DialogTextButton(
     onClick: () -> Unit,
 ) {
     val palette = LocalOnyxPalette.current
+    val focusColor = when {
+        emphasized && destructive ->
+            if (palette.surface.luminance() < DARK_SURFACE_LUMINANCE) Color.White else palette.foreground
+        destructive -> palette.error
+        else -> palette.accent
+    }
     val buttonModifier = modifier
         .padding(start = 6.dp)
         .then(
             if (focused) {
-                Modifier.border(1.5.dp, palette.accent, ButtonFocusShape)
+                Modifier.border(1.5.dp, focusColor, ButtonFocusShape)
             } else {
                 Modifier
             },
         )
     val compact = fontSize.value <= 11f
     if (emphasized) {
+        val baseStyle = if (destructive) {
+            rememberOnyxDestructiveButtonStyle(palette, JewelTheme.defaultButtonStyle)
+        } else {
+            JewelTheme.defaultButtonStyle
+        }
         DefaultButton(
             onClick = onClick,
             enabled = enabled,
-            style = rememberOnyxButtonStyle(JewelTheme.defaultButtonStyle, compact = compact),
+            style = rememberOnyxButtonStyle(baseStyle, compact = compact),
             modifier = buttonModifier,
         ) {
             Text(
@@ -126,6 +139,7 @@ internal fun DialogTextButton(
 }
 
 private val ButtonFocusShape = RoundedCornerShape(4.dp)
+private const val DARK_SURFACE_LUMINANCE = 0.4f
 
 @Composable
 internal fun ApplyToAllToggle(

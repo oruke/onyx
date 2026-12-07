@@ -51,6 +51,7 @@ internal fun BoundPaneSurface(
     val actions = PaneActions(
         onUserCommand = { id, entries -> dispatch(RootIntent.ExecuteUserCommand(paneId, id, entries)) },
         onDeleteSelection = { dispatch(RootIntent.RequestDeleteSelectedInPane(paneId)) },
+        onDeletePermanently = { dispatch(RootIntent.RequestDeleteSelectedInPane(paneId, permanent = true)) },
         onExtractSelection = { dispatch(RootIntent.ExtractSelectedInPane(paneId)) },
         onExtractToDirectory = { dispatch(RootIntent.ExtractToDirectoryInPane(paneId)) },
         onExtractSmart = { dispatch(RootIntent.ExtractSmartInPane(paneId)) },
