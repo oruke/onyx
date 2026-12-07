@@ -1,6 +1,9 @@
 package com.oruke.onyx.vfs.api
 
 import com.oruke.onyx.core.model.VFile
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 
 /**
  * VFS 支持的协议类型。
@@ -357,6 +360,33 @@ class VfsProviderRegistry(
             onSuccess = { provider -> provider.list(location) },
             onFailure = { failure -> Result.failure(failure) },
         )
+    }
+
+    /**
+     * 通过注册表以增量批次流式列出目录，优先复用 [StreamingVfsProvider] 或 [PagedVfsProvider] 的原生增量能力。
+     *
+     * @param location 目录位置。
+     * @return 增量目录批次流，最后一个批次标记 `isFinal = true`；路由或读取失败时以异常终止流。
+     */
+    fun listStream(location: String): Flow<DirectoryListingBatch> = flow {
+        val provider = providerFor(location).getOrThrow()
+        when (provider) {
+            is StreamingVfsProvider -> emitAll(provider.listStream(location))
+            is PagedVfsProvider -> {
+                var pageToken: String? = null
+                do {
+                    val page = provider.listPage(
+                        VfsDirectoryPageRequest(location = location, pageToken = pageToken),
+                    ).getOrThrow()
+                    val nextToken = page.nextPageToken?.takeIf { candidate ->
+                        candidate.isNotBlank() && candidate != pageToken
+                    }
+                    emit(DirectoryListingBatch(addedEntries = page.entries, isFinal = nextToken == null))
+                    pageToken = nextToken
+                } while (pageToken != null)
+            }
+            else -> emit(DirectoryListingBatch(addedEntries = provider.list(location).getOrThrow(), isFinal = true))
+        }
     }
 
     /**

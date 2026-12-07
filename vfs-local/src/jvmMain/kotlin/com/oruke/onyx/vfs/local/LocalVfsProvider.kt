@@ -1,12 +1,15 @@
 package com.oruke.onyx.vfs.local
 
 import com.oruke.onyx.core.model.VFile
+import com.oruke.onyx.vfs.api.DirectoryListingBatch
 import com.oruke.onyx.vfs.api.VfsProvider
 import com.oruke.onyx.vfs.api.QueryableVfsProvider
+import com.oruke.onyx.vfs.api.StreamingVfsProvider
 import com.oruke.onyx.vfs.api.FileEntryLookup
 import com.oruke.onyx.vfs.api.VfsProviderCapability
 import com.oruke.onyx.vfs.api.VfsProtocol
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -21,7 +24,7 @@ import java.nio.file.attribute.BasicFileAttributes
  */
 class LocalVfsProvider(
     private val localProvider: JvmLocalFileProvider,
-) : QueryableVfsProvider {
+) : QueryableVfsProvider, StreamingVfsProvider {
     override val protocol: VfsProtocol = VfsProtocol.LOCAL
 
     override val capabilities: Set<VfsProviderCapability> = setOf(
@@ -49,6 +52,14 @@ class LocalVfsProvider(
     override fun defaultLocation(): String = localProvider.defaultLocation()
 
     override suspend fun list(location: String): Result<List<VFile>> = localProvider.list(location)
+
+    /**
+     * 复用本地统一仓储的流式目录列举能力，按增量批次输出目录子项。
+     *
+     * @param location 本地目录位置。
+     * @return 增量目录批次流。
+     */
+    override fun listStream(location: String): Flow<DirectoryListingBatch> = localProvider.listStream(location)
 
     /**
      * 复用本地统一仓储读取单个入口。

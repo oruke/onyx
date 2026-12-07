@@ -2,12 +2,13 @@ package com.oruke.onyx.vfs.local
 
 import com.oruke.onyx.core.model.VFile
 import com.oruke.onyx.core.model.VFileKind
-import com.oruke.onyx.vfs.api.FileRepository
+import com.oruke.onyx.vfs.api.DirectoryListingBatch
 import com.oruke.onyx.vfs.api.FileEntryLookup
 import com.oruke.onyx.vfs.api.FileTransferProgressSink
 import com.oruke.onyx.vfs.api.ProgressAwareRoutableFileCommandService
 import com.oruke.onyx.vfs.api.RoutableVfsContentService
 import com.oruke.onyx.vfs.api.RoutableVfsRandomAccessService
+import com.oruke.onyx.vfs.api.StreamingFileRepository
 import com.oruke.onyx.vfs.api.TransferConflictStrategy
 import com.oruke.onyx.vfs.api.VfsContentSource
 import com.oruke.onyx.vfs.api.VfsProviderNotFoundException
@@ -31,7 +32,7 @@ import kotlin.io.path.pathString
  * 基于 `java.nio.file` 的本地文件仓库与命令 Provider。
  */
 class JvmLocalFileProvider :
-    FileRepository,
+    StreamingFileRepository,
     com.oruke.onyx.vfs.api.ResultAwareFileCommandService,
     ProgressAwareRoutableFileCommandService,
     RoutableVfsContentService,
@@ -118,17 +119,35 @@ class JvmLocalFileProvider :
             val listingDirectory = LocalDirectoryAccess.resolveForListing(directory)
                 .getOrElse { directory }
             val normalizedParentLocation = directory.pathString
-            Files.newDirectoryStream(listingDirectory).use { stream ->
-                stream
-                    .map { child -> child.toLocalVFile(directory, normalizedParentLocation) }
-                    .sortedWith(
-                        compareByDescending<VFile> { it.kind == VFileKind.DIRECTORY }
-                            .thenBy { it.name.lowercase() }
-                    )
-                    .toList()
+            val entries = ArrayList<VFile>()
+            val usedWindowsBulk = WindowsBulkDirectoryEnumerator.enumerateIfSupported(
+                directory = directory,
+                listingDirectory = listingDirectory,
+                normalizedParentLocation = normalizedParentLocation,
+                skipMissingSpecialEntries = false,
+                onEntry = { entry -> entries.add(entry) },
+            )
+            if (!usedWindowsBulk) {
+                Files.newDirectoryStream(listingDirectory).use { stream ->
+                    for (child in stream) {
+                        entries.add(child.toLocalVFile(directory, normalizedParentLocation))
+                    }
+                }
             }
+            entries.sortedWith(
+                compareByDescending<VFile> { it.kind == VFileKind.DIRECTORY }
+                    .thenBy { it.name.lowercase() }
+            )
         }.mapLocalError()
     }
+
+    /**
+     * 以增量批次 Flow 流式列出本地目录直接子项，避免大目录必须等待全量枚举后才呈现首屏。
+     *
+     * @param location 本地目录位置。
+     * @return 在 I/O 调度器按批次发射的目录条目流。
+     */
+    override fun listStream(location: String): Flow<DirectoryListingBatch> = streamLocalDirectory(location)
 
     /**
      * 返回当前用户主目录作为默认位置。

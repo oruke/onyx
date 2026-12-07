@@ -32,7 +32,11 @@ internal suspend fun DefaultPaneComponent.applyDirectoryContent(
         }
         // 排序期间发生的新选择、筛选或展开优先；重算最新状态，不能覆盖用户交互。
         if (tab(tabId) === current && mutableState.value.chromeState == chrome) {
-            if (focusName != null) pendingFocusEntryName.remove(tabId)
+            // 流式首屏加载尚未结束时，只有命中目标条目或最终批次到达后才消费待定位名称，避免漏掉后续批次条目。
+            val focusMatched = focusName != null && content.entries?.any { it.name == focusName } == true
+            if (focusName != null && (focusMatched || !content.refreshing)) {
+                pendingFocusEntryName.remove(tabId)
+            }
             updateTab(tabId, derive = false) { prepared }
             applied = true
         }

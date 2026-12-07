@@ -124,6 +124,7 @@ class DirectoryContentStore(
             record.mutationRevision++
             record.loading?.cancel()
             record.loading = null
+            record.streamingInitial = false
             record.batch?.cancel()
             record.batch = null
             record.pendingLocations.clear()
@@ -151,15 +152,27 @@ class DirectoryContentStore(
         val previous = record.state.value.entries
         val started = TimeSource.Monotonic.markNow()
         record.dirty = false
+        record.streamingInitial = previous == null
         if (!background || previous == null) {
             record.state.value = record.state.value.copy(refreshing = true, failure = null)
         }
         record.loading = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val result = withContext(Dispatchers.IO) { repository.list(location).map { entries ->
-                    reconcileDirectorySnapshot(previous, entries)
-                } }
+                // 1. 通过统一流式接口拉取目录：首次进入逐批上屏，已有快照则在后台全量累积后原子切换。
+                val result = collectDirectoryStreamSnapshot(repository, location, previous) { entries, bytes ->
+                    if (record.mutationRevision == startRevision) {
+                        record.estimatedBytes = bytes
+                        record.state.value = record.state.value.copy(
+                            entries = entries,
+                            refreshing = true,
+                            failure = null,
+                            revision = nextRevision++,
+                        )
+                    }
+                }
                 result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+                record.streamingInitial = false
+                // 2. 仅当枚举期间未发生新的用户提交修改时应用最终快照，否则标记脏状态触发后续复核。
                 if (record.mutationRevision == startRevision) {
                     record.state.value = result.fold(
                         onSuccess = { snapshot ->
@@ -169,7 +182,10 @@ class DirectoryContentStore(
                             record.identityBytes = updated.changeLog.estimatedIdentityBytes()
                             updated
                         },
-                        onFailure = { failure -> record.state.value.copy(refreshing = false, failure = failure) },
+                        onFailure = { failure ->
+                            record.applyLoadFailure(previous, failure)
+                            record.state.value
+                        },
                     )
                     observationService?.onVerified(location,
                         result.toDirectoryVerificationResult(started.elapsedNow().inWholeMilliseconds))
@@ -182,13 +198,14 @@ class DirectoryContentStore(
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
-                record.state.value = record.state.value.copy(refreshing = false, failure = failure)
+                record.applyLoadFailure(previous, failure)
                 observationService?.onVerified(location, DirectoryVerificationResult(false, false,
                     started.elapsedNow().inWholeMilliseconds))
             } finally {
                 // 旧任务只清除自己的引用，不能移除后续导航启动的新请求。
                 if (record.loading === currentCoroutineContext()[Job]) {
                     record.loading = null
+                    record.streamingInitial = false
                     if (record.dirty && record.references > 0) {
                         load(location, force = true, background = !record.state.value.refreshing)
                     }
@@ -304,6 +321,11 @@ class DirectoryContentStore(
      */
     @Suppress("TooGenericExceptionCaught") // 观察查询边界保留取消，意外失败转为目录校验。
     private suspend fun reconcileEntries(location: String, record: DirectoryRecord, locations: List<String>) {
+        // 首次流式读取尚未交付完整快照时不做局部差异核对，只标记脏状态待首轮流结束后自动复核。
+        if (record.streamingInitial) {
+            record.dirty = true
+            return
+        }
         val revision = record.mutationRevision
         val results = try {
             withContext(Dispatchers.IO) { locations.map { it to repository.query(it) } }
@@ -373,6 +395,14 @@ class DirectoryContentStore(
             record.batch = null
             if (record.pendingLocations.isNotEmpty()) record.dirty = true
             record.pendingLocations.clear()
+            if (record.streamingInitial) {
+                // 首次流式枚举尚未完成时立即取消扫描并丢弃不完整批次，避免离开大目录后继续占用磁盘与内存。
+                record.loading?.cancel()
+                record.loading = null
+                record.streamingInitial = false
+                record.estimatedBytes = 0
+                record.state.value = record.state.value.copy(entries = null, refreshing = false)
+            }
         }
         if (records[location] === record) trimCache()
     }
@@ -425,6 +455,8 @@ class DirectoryContentStore(
         var identityBytes = 0L
         /** 当前目录列举任务。 */
         var loading: Job? = null
+        /** 当前是否处于首次进入目录的增量流式枚举阶段（尚未收到完整快照）。 */
+        var streamingInitial = false
         /** 当前底层观察任务。 */
         var observation: Job? = null
         /** 当前批次查询任务。 */
@@ -449,6 +481,23 @@ class DirectoryContentStore(
             if (loading?.isActive != true) return false
             if (force && !background) { dirty = true; mutationRevision++ }
             return true
+        }
+
+        /**
+         * 写入读取失败状态；若首次流式读取中途失败则清空半加载结果并标记脏状态以允许重试。
+         *
+         * @param previous 读取开始前的已有完整快照；首次读取为 `null`。
+         * @param failure 失败原因。
+         */
+        fun applyLoadFailure(previous: List<VFile>?, failure: Throwable) {
+            streamingInitial = false
+            if (previous == null) {
+                estimatedBytes = 0
+                dirty = true
+                state.value = state.value.copy(entries = null, refreshing = false, failure = failure)
+            } else {
+                state.value = state.value.copy(refreshing = false, failure = failure)
+            }
         }
     }
 

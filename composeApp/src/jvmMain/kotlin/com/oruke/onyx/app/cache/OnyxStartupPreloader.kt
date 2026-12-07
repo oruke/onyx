@@ -25,6 +25,7 @@ import com.oruke.onyx.vfs.api.SystemMenuService
 import com.oruke.onyx.vfs.api.TaskPersistenceRepository
 import com.oruke.onyx.vfs.api.VfsProviderRegistry
 import com.oruke.onyx.vfs.local.JvmLocalFileProvider
+import com.oruke.onyx.vfs.local.LocalDirectoryAccess
 import com.oruke.onyx.vfs.local.LocalVfsProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -246,16 +247,58 @@ private const val NANOS_PER_MILLI = 1_000_000L
 /** 未消费的启动期目录预加载保留上限（毫秒），超时后自动清理释放内存。 */
 private const val STARTUP_PRELOAD_TTL_MILLIS = 15_000L
 
-/** 根据会话快照提前在后台枚举首屏主次面板的活动本地目录。 */
-private fun preloadInitialDirectories(
+/** 启动期后台全量目录预加载条目上限，超过此阈值直接熔断并交由界面 Flow 流式加载，避免启动内存与磁盘尖峰。 */
+internal const val STARTUP_PRELOAD_MAX_ENTRIES = 1_000
+
+/**
+ * 快速探查本地目录直接子项数量是否超过启动期预加载上限（仅遍历目录项名称，不触发逐文件 Win32 属性或身份查询）。
+ *
+ * @param directory 需要检查的本地目录路径。
+ * @param maxEntries 允许启动期全量预加载的最大条目数。
+ * @return 目录条目超过上限或不可读时返回 `true`（应跳过全量预加载）。
+ */
+internal fun exceedsStartupPreloadLimit(
+    directory: Path,
+    maxEntries: Int = STARTUP_PRELOAD_MAX_ENTRIES,
+): Boolean {
+    return runCatching {
+        val listingPath = LocalDirectoryAccess.resolveForListing(directory).getOrElse { directory }
+        Files.newDirectoryStream(listingPath).use { stream ->
+            var seen = 0
+            for (@Suppress("UNUSED_VARIABLE") ignored in stream) {
+                seen++
+                if (seen > maxEntries) return@use true
+            }
+            false
+        }
+    }.getOrDefault(true)
+}
+
+/**
+ * 根据会话快照提前在后台枚举首屏主次面板的活动本地目录；大目录触发熔断后留给界面流式按批加载。
+ *
+ * @param scope 后台 I/O 协程作用域。
+ * @param targetMap 预加载结果存放表。
+ * @param session 已加载的应用会话快照。
+ * @param maxEntries 允许预加载的单目录条目上限。
+ */
+internal fun preloadInitialDirectories(
     scope: CoroutineScope,
     targetMap: ConcurrentHashMap<String, Deferred<Result<List<VFile>>>>,
     session: AppSessionSnapshot?,
+    maxEntries: Int = STARTUP_PRELOAD_MAX_ENTRIES,
 ) {
     val locations = extractInitialLocalDirectories(session)
     if (locations.isEmpty()) return
     val localProvider = LocalVfsProvider(JvmLocalFileProvider())
     for (location in locations) {
+        if (exceedsStartupPreloadLimit(Path.of(location), maxEntries)) {
+            OnyxLogger.info(
+                "Startup",
+                "跳过启动期大目录全量预加载 ($location)，条目超过 $maxEntries，交由界面流式加载",
+            )
+            continue
+        }
         targetMap.computeIfAbsent(location) { targetLocation ->
             scope.async {
                 val startNanos = System.nanoTime()

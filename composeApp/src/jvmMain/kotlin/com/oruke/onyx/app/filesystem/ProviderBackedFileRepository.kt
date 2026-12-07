@@ -2,10 +2,18 @@ package com.oruke.onyx.app.filesystem
 
 import com.oruke.onyx.app.cache.OnyxStartupPreloader
 import com.oruke.onyx.core.model.VFile
-import com.oruke.onyx.vfs.api.FileRepository
+import com.oruke.onyx.vfs.api.DirectoryListingBatch
 import com.oruke.onyx.vfs.api.FileEntryLookup
 import com.oruke.onyx.vfs.api.QueryableVfsProvider
+import com.oruke.onyx.vfs.api.StreamingFileRepository
 import com.oruke.onyx.vfs.api.VfsProviderRegistry
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 
 /**
  * 基于 Provider 注册表路由目录读取的统一文件仓库。
@@ -18,14 +26,26 @@ class ProviderBackedFileRepository(
     private val providerRegistry: VfsProviderRegistry,
     /** 是否启用启动期首屏目录预加载结果消费。 */
     private val useStartupPreload: Boolean = false,
-) : FileRepository {
+) : StreamingFileRepository {
     override suspend fun list(location: String): Result<List<VFile>> {
-        if (useStartupPreload) {
-            OnyxStartupPreloader.consumePreloadedDirectory(location)?.let { preloaded ->
-                return preloaded.await()
-            }
+        val preloaded = if (useStartupPreload) OnyxStartupPreloader.consumePreloadedDirectory(location) else null
+        return awaitActivePreloadOrNull(preloaded) ?: providerRegistry.list(location)
+    }
+
+    /**
+     * 以增量批次流式读取目录；命中启动期中小目录预加载结果时直接单批交付，大目录或常规访问透传至底层流式 Provider。
+     *
+     * @param location 需要列出的 VFS 位置。
+     * @return 增量目录批次流，最后一个批次标记 `isFinal = true`。
+     */
+    override fun listStream(location: String): Flow<DirectoryListingBatch> = flow {
+        val preloaded = if (useStartupPreload) OnyxStartupPreloader.consumePreloadedDirectory(location) else null
+        val preloadedResult = awaitActivePreloadOrNull(preloaded)
+        if (preloadedResult != null) {
+            emit(DirectoryListingBatch(addedEntries = preloadedResult.getOrThrow(), isFinal = true))
+        } else {
+            emitAll(providerRegistry.listStream(location))
         }
-        return providerRegistry.list(location)
     }
 
     /**
@@ -40,4 +60,22 @@ class ProviderBackedFileRepository(
     }
 
     override fun defaultLocation(): String = providerRegistry.defaultLocation()
+}
+
+/**
+ * 等待有效的启动期目录预加载任务；若预加载任务因 TTL 清理独立取消而当前调用协程仍活跃，则返回 `null` 回退实时列举。
+ *
+ * @param preloaded 启动期预加载任务。
+ * @return 可用的预加载结果；未命中或预加载已独立取消时返回 `null`。
+ */
+private suspend fun awaitActivePreloadOrNull(
+    preloaded: Deferred<Result<List<VFile>>>?,
+): Result<List<VFile>>? {
+    if (preloaded == null || preloaded.isCancelled) return null
+    return try {
+        preloaded.await()
+    } catch (_: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        null
+    }
 }
