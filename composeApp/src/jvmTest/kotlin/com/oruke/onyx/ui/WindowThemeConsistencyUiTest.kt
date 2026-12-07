@@ -1,17 +1,28 @@
-@file:OptIn(ExperimentalComposeUiApi::class, ExperimentalTestApi::class, ComposeToolingApi::class)
+@file:OptIn(
+    ExperimentalComposeUiApi::class,
+    ExperimentalTestApi::class,
+    ComposeToolingApi::class,
+    ExperimentalFoundationApi::class,
+)
 
 package com.oruke.onyx.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.LocalTextContextMenu
+import androidx.compose.foundation.text.TextContextMenu
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.tooling.ComposeToolingApi
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeDialog
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -19,6 +30,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import com.oruke.onyx.app.component.RootDialogState
@@ -31,6 +44,7 @@ import com.oruke.onyx.ui.theme.LocalOnyxPalette
 import com.oruke.onyx.ui.theme.LocalOnyxSettings
 import com.oruke.onyx.ui.theme.OnyxDecoratedWindowTheme
 import com.oruke.onyx.ui.theme.OnyxPalette
+import com.oruke.onyx.ui.theme.OnyxTheme
 import com.oruke.onyx.ui.theme.resolveOnyxPalette
 import java.awt.Rectangle
 import java.awt.Robot
@@ -42,6 +56,7 @@ import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.theme.defaultButtonStyle
@@ -206,6 +221,42 @@ class WindowThemeConsistencyUiTest {
                 }
                 waitForIdle()
             }
+        }
+
+    /**
+     * 验证在 Compose 1.13.0 + Jewel 0.37.0 组合下，[OnyxTheme] 与 [OnyxDecoratedWindowTheme] 均将
+     * [LocalTextContextMenu] 覆盖为 [TextContextMenu.Default]，右键文本框可正常打开菜单而不抛 NoSuchMethodError。
+     */
+    @Test
+    fun `text field right click inside onyx theme uses compose 113 default text context menu`() =
+        runDesktopComposeUiTest(width = 480, height = 240) {
+            var capturedWindowMenu: TextContextMenu? = null
+            var capturedThemeMenu: TextContextMenu? = null
+            var textValue by mutableStateOf("/workspace/sample/onyx")
+
+            setContent {
+                OnyxDecoratedWindowTheme(settings = OnyxSettings()) {
+                    capturedWindowMenu = LocalTextContextMenu.current
+                    OnyxTheme {
+                        capturedThemeMenu = LocalTextContextMenu.current
+                        BasicTextField(
+                            value = textValue,
+                            onValueChange = { textValue = it },
+                            modifier = Modifier.testTag("text-context-menu-probe"),
+                        )
+                    }
+                }
+            }
+
+            waitForIdle()
+            assertSame(TextContextMenu.Default, capturedWindowMenu)
+            assertSame(TextContextMenu.Default, capturedThemeMenu)
+
+            onNodeWithTag("text-context-menu-probe").performMouseInput {
+                rightClick()
+            }
+            waitForIdle()
+            assertEquals("/workspace/sample/onyx", textValue)
         }
 
     private fun findShowingDialog(name: String): ComposeDialog? =

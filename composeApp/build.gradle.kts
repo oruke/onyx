@@ -1,4 +1,5 @@
 import org.gradle.api.tasks.testing.Test
+import org.jetbrains.compose.desktop.application.dsl.AotMode
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
@@ -38,9 +39,6 @@ kotlin {
             implementation(project(":vfs-smb"))
             implementation(project(":vfs-webdav"))
             implementation(project(":vfs-s3"))
-            implementation(compose.desktop.currentOs) {
-                exclude(group = "org.jetbrains.compose.material")
-            }
             implementation(libs.kotlinx.coroutinesSwing)
             implementation(libs.sevenzipjbinding)
             implementation(libs.sevenzipjbinding.all.platforms)
@@ -61,6 +59,19 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.compose.ui.test.junit4)
         }
+    }
+}
+
+// 排除 IntelliJ 图标组件传递引入的 kotlinx-coroutines 分叉，统一使用标准 org.jetbrains.kotlinx:kotlinx-coroutines 避免类重叠与 ProGuard 告警。
+configurations.configureEach {
+    exclude(group = "org.jetbrains.intellij.deps.kotlinx")
+}
+
+// zoomimage-core 1.7.0 声明了较旧的 Skiko 传递版本（0.150.1），实际运行时已由 Compose 1.13.0 统一解析为 0.156.1；
+// 排除该误报检查同时可避免 Gradle 8.14 在 Windows 上写入 problems-report.html 时的并发冲突。
+compose {
+    dependencyCompatibility {
+        exclude("io.github.panpf.zoomimage")
     }
 }
 
@@ -108,7 +119,12 @@ compose.desktop {
     application {
         mainClass = "com.oruke.onyx.MainKt"
         jvmArgs(
+            "-Xms32m",
             "-Xmx$appJvmXmx",
+            "-Xss512k",
+            "-XX:CICompilerCount=2",
+            "-XX:ReservedCodeCacheSize=96m",
+            "-XX:HeapBaseMinAddress=4g",
             "-XX:+UseShenandoahGC",
             "-XX:+UnlockExperimentalVMOptions",
             "-XX:ShenandoahUncommitDelay=15000",
@@ -118,8 +134,17 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm)
-            // Exposed/SQLite 通过反射加载 JDBC，jlink 无法从静态依赖自动识别 java.sql。
-            modules("java.sql")
+            // Exposed/SQLite 通过反射加载 JDBC（java.sql）；
+            // Jewel DecoratedWindow 全屏标题栏（TitleBarMeasurePolicy -> MacUtil -> UnsafeAccessing）依赖 sun.misc.Unsafe（jdk.unsupported）；
+            // Ktor、jcifs-ng 与 BouncyCastle 分别在运行期使用 java.management、java.security.jgss 与 java.naming；
+            // jlink 静态扫描无法自动补齐这些模块，因此显式纳入打包运行时，防止打包版全屏或协议访问抛出 NoClassDefFoundError。
+            modules(
+                "java.sql",
+                "jdk.unsupported",
+                "java.management",
+                "java.security.jgss",
+                "java.naming",
+            )
             packageName = "Onyx"
             packageVersion = appVersion
             // Windows 任务管理器「进程」页签直接展示 PE FileDescription（由 jpackage --description 写入），
@@ -143,8 +168,19 @@ compose.desktop {
                 shortcut = true
             }
         }
-        buildTypes.release.proguard {
-            configurationFiles.from(project.file("compose-desktop.pro"))
+        buildTypes.release {
+            // 桌面端大量依赖 JNA、7-Zip-JBinding、SQLite JDBC 的 JNI 回调以及 Koin / Exposed / kotlinx.serialization 反射；
+            // 关闭 ProGuard 裁剪避免误删 native 反向调用方法，同时保留 Compose 1.13.0 的 AppCDS、JRE 字体裁剪与 Skottie 精简收益。
+            proguard {
+                isEnabled.set(false)
+                configurationFiles.from(project.file("compose-desktop.pro"))
+            }
+            // Compose Multiplatform 1.13.0 桌面端 AppCDS 构建期预训练归档：
+            // 在构建期运行一次隔离训练生成 JRE classes.jsa 与应用 app.jsa 并随安装包分发，
+            // 既避免 AppCdsAuto 在首启与 closeToTray 模式下长期触发 DynamicDump 导致冷启动退化，又兼容只读安装目录与 JBR 21。
+            aot {
+                mode = AotMode.AppCdsPrebuild
+            }
         }
     }
 }

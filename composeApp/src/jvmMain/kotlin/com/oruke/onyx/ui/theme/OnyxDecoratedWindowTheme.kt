@@ -1,6 +1,9 @@
 package com.oruke.onyx.ui.theme
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.text.LocalTextContextMenu
+import androidx.compose.foundation.text.TextContextMenu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
@@ -32,6 +35,7 @@ internal val LocalOnyxSettings = compositionLocalOf { OnyxSettings() }
  * @param settings 当前窗口生效的外观设置。
  * @param content 窗口树内容。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun OnyxDecoratedWindowTheme(
     settings: OnyxSettings,
@@ -91,6 +95,11 @@ internal fun OnyxDecoratedWindowTheme(
         titleBarStyle = titleBarStyle,
     )
     IntUiTheme(theme = windowTheme, styling = windowStyling) {
-        CompositionLocalProvider(LocalOnyxSettings provides settings, content = content)
+        CompositionLocalProvider(
+            LocalOnyxSettings provides settings,
+            // 同步覆盖顶层窗口的文本右键菜单实现，避免标题栏或子窗口中的输入框命中 Jewel 0.37.0 旧签名。
+            LocalTextContextMenu provides TextContextMenu.Default,
+            content = content,
+        )
     }
 }

@@ -1,5 +1,6 @@
 package com.oruke.onyx.app.storage
 
+import java.nio.file.Files
 import java.nio.file.Path
 
 /** Onyx 桌面端本地数据目录解析器，统一约束配置、状态与缓存文件的落盘位置。 */
@@ -10,12 +11,33 @@ internal object OnyxDataDirectories {
     /** 当前宿主系统是否为 macOS，用于选择符合平台习惯的用户数据目录。 */
     private val isMac: Boolean = System.getProperty("os.name").lowercase().contains("mac")
 
+    /** Compose Desktop 1.13+ 构建期 AOT/AppCDS 训练运行标记系统属性键。 */
+    private const val COMPOSE_AOT_TRAINING_RUN_PROPERTY = "compose.aot.training-run"
+
+    /** AOT/AppCDS 构建期训练运行的隔离临时根目录，避免读写或覆盖本机真实用户数据。 */
+    private val aotTrainingRootDirectory: Path by lazy {
+        Files.createTempDirectory("onyx-aot-training-").also { directory ->
+            directory.toFile().deleteOnExit()
+        }
+    }
+
+    /**
+     * 判断当前进程是否处于 Compose Desktop 构建期 AOT/AppCDS 训练运行模式。
+     *
+     * @return 当 JVM 系统属性 `compose.aot.training-run` 为 `true` 时返回 `true`。
+     */
+    fun isAotTrainingRun(): Boolean =
+        System.getProperty(COMPOSE_AOT_TRAINING_RUN_PROPERTY).equals("true", ignoreCase = true)
+
     /**
      * 返回配置目录，承载用户希望长期保留且可迁移的设置文件。
      *
      * @return Onyx 配置目录路径；调用方负责在写入前创建目录。
      */
     fun configDirectory(): Path {
+        if (isAotTrainingRun()) {
+            return aotTrainingRootDirectory.resolve("config")
+        }
         val xdgConfigHome = System.getenv("XDG_CONFIG_HOME")?.takeIf { value -> value.isNotBlank() }
         val userHome = System.getProperty("user.home")
         return when {
@@ -38,6 +60,9 @@ internal object OnyxDataDirectories {
      * @return Onyx 状态目录路径；调用方负责在写入前创建目录。
      */
     fun stateDirectory(): Path {
+        if (isAotTrainingRun()) {
+            return aotTrainingRootDirectory.resolve("state")
+        }
         val xdgStateHome = System.getenv("XDG_STATE_HOME")?.takeIf { value -> value.isNotBlank() }
         val userHome = System.getProperty("user.home")
         return when {
@@ -59,6 +84,9 @@ internal object OnyxDataDirectories {
      * @return Onyx 缓存目录路径；调用方负责在写入前创建目录。
      */
     fun cacheDirectory(): Path {
+        if (isAotTrainingRun()) {
+            return aotTrainingRootDirectory.resolve("cache")
+        }
         val xdgCacheHome = System.getenv("XDG_CACHE_HOME")?.takeIf { value -> value.isNotBlank() }
         val userHome = System.getProperty("user.home")
         return when {

@@ -1,9 +1,12 @@
 package com.oruke.onyx.ui.theme
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalScrollbarStyle
 import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.LocalTextContextMenu
+import androidx.compose.foundation.text.TextContextMenu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
@@ -628,6 +631,7 @@ private val onyxErrorColor = Color(0xFFD74E4E)
  * @param content 需要统一主题与缩放的界面内容。
  * @return 无返回值。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OnyxTheme(
     uiScale: Int = 100,
@@ -677,6 +681,9 @@ fun OnyxTheme(
             LocalScrollbarStyle provides scrollbarStyle,
             LocalDefaultButtonStyle provides defaultButtonStyle,
             LocalOutlinedButtonStyle provides outlinedButtonStyle,
+            // Jewel 0.37.0（面向 Java 21）的 TextContextMenu 仍按 Compose 1.10 的 Function0 签名编译；
+            // 在 Compose 1.13.0 下显式回切为官方 TextContextMenu.Default，避免文本框右键触发 NoSuchMethodError。
+            LocalTextContextMenu provides TextContextMenu.Default,
         ) {
             content()
         }

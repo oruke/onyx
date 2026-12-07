@@ -70,31 +70,31 @@ jobs:
           - os: ubuntu-latest
             jbr-archive: jbrsdk-21.0.11-linux-x64-b1163.116.tar.gz
             jbr-sha512: 13d0aab4bcfa9e4f77a696b97d3998f7e82e22f7f1362d8ce97f0d50d69dddd9331a66ada3fe92c04e544795fc247bcbaf586ad0415df4eda5e0e0505753888f
-            task: packageDeb packageRpm createDistributable
+            task: packageReleaseDeb packageReleaseRpm createReleaseDistributable
             portable-id: linux-x64
             portable-directory: Onyx
             artifact-path: |
-              composeApp/build/compose/binaries/main/deb/*.deb
-              composeApp/build/compose/binaries/main/rpm/*.rpm
+              composeApp/build/compose/binaries/main-release/deb/*.deb
+              composeApp/build/compose/binaries/main-release/rpm/*.rpm
               composeApp/build/compose/portable/*.zip
           - os: windows-latest
             jbr-archive: jbrsdk-21.0.11-windows-x64-b1163.116.zip
             jbr-sha512: 457c15d931bb5055ae97574fc7d899aa70917c266d4b40a1c50d949ff1d2b431eb95ad078b2038bd94561fbd57889803f867dd9c295868fbb0c3c870f1f4d1d3
-            task: packageMsi createDistributable
+            task: packageReleaseMsi createReleaseDistributable
             portable-id: windows-x64
             portable-directory: Onyx
             artifact-path: |
-              composeApp/build/compose/binaries/main/msi/*.msi
+              composeApp/build/compose/binaries/main-release/msi/*.msi
               composeApp/build/compose/portable/*.zip
           # 7-Zip-JBinding 16.02 仅提供 Mac x86_64 native，发布任务必须固定 Intel runner。
           - os: macos-15-intel
             jbr-archive: jbrsdk-21.0.11-osx-x64-b1163.116.tar.gz
             jbr-sha512: efe9b3636804a1f7089414b10b77b53adf108b566b751eef483c0507197c8282b8459419c5a0f37fd67ad5e64111650069f70ea8ba8abf451078d6900045c88a
-            task: packageDmg createDistributable
+            task: packageReleaseDmg createReleaseDistributable
             portable-id: macos-x64
             portable-directory: Onyx.app
             artifact-path: |
-              composeApp/build/compose/binaries/main/dmg/*.dmg
+              composeApp/build/compose/binaries/main-release/dmg/*.dmg
               composeApp/build/compose/portable/*.zip
 
     runs-on: ${{ matrix.os }}
@@ -177,17 +177,40 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      - name: Build packages
+      # Release 打包启用了 AppCdsPrebuild，Linux runner 需在独立虚拟桌面下执行构建期训练运行；
+      # 使用 --no-daemon 确保训练进程继承本次 xvfb-run 生成的 DISPLAY 与 XAUTHORITY，而非复用上一步测试残留的 daemon 环境。
+      - name: Build release packages on Linux
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        run: >-
+          xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24"
+          sh -c 'openbox >/dev/null 2>&1 & ./gradlew ${{ matrix.task }} --no-configuration-cache --no-daemon'
+
+      - name: Build release packages
+        if: runner.os != 'Linux'
+        timeout-minutes: 15
         run: ./gradlew ${{ matrix.task }} --no-configuration-cache
 
       - name: Create portable ZIP
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $sourceRoot = Resolve-Path 'composeApp/build/compose/binaries/main/app'
+          $sourceRoot = Resolve-Path 'composeApp/build/compose/binaries/main-release/app'
           $sourcePath = Join-Path $sourceRoot '${{ matrix.portable-directory }}'
           if (-not (Test-Path -LiteralPath $sourcePath)) {
             throw "Portable application directory was not generated: $sourcePath"
+          }
+
+          $aotArchiveRelativePath = if ($IsMacOS) {
+            'Contents/app/app.jsa'
+          } elseif ($IsLinux) {
+            'lib/app/app.jsa'
+          } else {
+            'app/app.jsa'
+          }
+          $aotArchivePath = Join-Path $sourcePath $aotArchiveRelativePath
+          if (-not (Test-Path -LiteralPath $aotArchivePath) -or (Get-Item -LiteralPath $aotArchivePath).Length -le 0) {
+            throw "Prebuilt AppCDS archive was not generated: $aotArchivePath"
           }
 
           $version = '${{ needs.prepare-release.outputs.tag }}'.TrimStart('v')
